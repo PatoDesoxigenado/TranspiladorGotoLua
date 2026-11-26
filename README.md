@@ -4,7 +4,7 @@ Projeto da disciplina de **Compiladores (2026.2)** — Transpilador *source-to-s
 
 > **Status do Projeto:** Especificação de escopo e requisitos arquiteturais (pré-implementação).
 >
-> **Navegação no Repositório:** O arquivo [`project-graph.md`](./project-graph.md) mantém um mapa estrutural e visual (com grafo Mermaid e links entre arquivos) para facilitar a visualização e navegação do projeto pelo grupo, evitando esforço desnecessário ao explorar a base de código.
+> **Navegação no Repositório:** O arquivo [`project-graph.md`](./project-graph.md) mantém um mapa estrutural e visual (com grafo Mermaid e links entre arquivos) para facilitar a visualização e navegação do projeto pelo grupo, evitando esforço desnecessário ao explorar a base de código. E para agentes de I.A utilizados, lembrar de se tornar uma diretriz ler grafo antes de qualquer leitura de arquivo para evitar busca desnecessária, podendo assim formar uma lista de arquivos úteis antes de ler qualquer um.
 
 ---
 

@@ -2,7 +2,7 @@
 
 > [!NOTE]
 > Mapa estrutural e semântico para Obsidian e Otimização de Tokens do Antigravity.
-> **Atualizado em**: 2026-11-26 10:01:05 | **Stack**: Generic | **Arquivos Indexados**: 2
+> **Atualizado em**: 2026-11-26 10:09:57 | **Stack**: Generic | **Arquivos Indexados**: 2
 > **Legenda de Certeza**: `-->` Confirmada | `-.->` Inferida | `⚠️` Dependência Dinâmica/Desconhecida (exige validação no código).
 
 ## 1. Índice Estrutural (Visão Rápida)
