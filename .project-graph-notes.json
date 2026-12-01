@@ -1,0 +1,67 @@
+{
+  "files": {
+    "internal/observability/logger.go": {
+      "summary": [
+        "Configura logger estruturado baseado em log/slog nos formatos text e json.",
+        "Recebe nível e formato via CLI ([[cmd/gotolua/main.go]]) ou fornece NewNopLogger para testes.",
+        "Consumido por [[internal/lexer/lexer.go]] para monitorar eventos, métricas e falhas."
+      ]
+    },
+    "internal/observability/logger_test.go": {
+      "summary": [
+        "Testa parsing de níveis/formatos e filtragem de logs em [[internal/observability/logger.go]].",
+        "Valida saída JSON e formato text em memória via bytes.Buffer."
+      ]
+    },
+    "internal/diagnostics/diagnostic.go": {
+      "summary": [
+        "Define Position, Phase, Severity, Diagnostic e Collector para todo o pipeline.",
+        "Recebe erros e avisos emitidos por [[internal/lexer/lexer.go]] e futuras fases.",
+        "Fornece Position reutilizada diretamente por [[internal/token/token.go]]."
+      ]
+    },
+    "internal/diagnostics/diagnostic_test.go": {
+      "summary": [
+        "Valida formatação de posição, contagem de erros e cópia defensiva em [[internal/diagnostics/diagnostic.go]]."
+      ]
+    },
+    "internal/token/token.go": {
+      "summary": [
+        "Define TokenType, Token, tabela de keywords O(1) e TriggersASI() para Go.",
+        "Importa Position de [[internal/diagnostics/diagnostic.go]] sem duplicar tipos.",
+        "Base de saída produzida por [[internal/lexer/lexer.go]] e exibida em [[cmd/gotolua/main.go]]."
+      ]
+    },
+    "internal/lexer/lexer.go": {
+      "summary": [
+        "Analisador léxico UTF-8 manual com suporte a ASI, comentários, strings, números e recuperação de erros.",
+        "Produz tokens de [[internal/token/token.go]] e registra erros em [[internal/diagnostics/diagnostic.go]].",
+        "Emite logs estruturados de ciclo de vida, tokens e falhas via [[internal/observability/logger.go]]."
+      ]
+    },
+    "internal/lexer/lexer_test.go": {
+      "summary": [
+        "Suíte unitária e de integração para [[internal/lexer/lexer.go]] cobrindo ASI, BOM/CRLF, erros LEX001-LEX006 e logs JSON.",
+        "Executa validação ponta a ponta sobre o arquivo [[testdata/exemplo.go]]."
+      ]
+    },
+    "internal/lexer/README.md": {
+      "summary": [
+        "Documenta arquitetura, regras de ASI, códigos de erro e monitoramento por logs do [[internal/lexer/lexer.go]].",
+        "Referenciado na visão geral do repositório em [[README.md]]."
+      ]
+    },
+    "cmd/gotolua/main.go": {
+      "summary": [
+        "Ponto de entrada CLI com validação OWASP de arquivo .go, flags -lex, -log-level e -log-format.",
+        "Orquestra [[internal/observability/logger.go]], [[internal/diagnostics/diagnostic.go]] e [[internal/lexer/lexer.go]]."
+      ]
+    },
+    "testdata/exemplo.go": {
+      "summary": [
+        "Programa Go de referência alinhado ao escopo de [[README.md]] (structs, slices, funções e for range).",
+        "Utilizado como fixture de integração em [[internal/lexer/lexer_test.go]] e execuções da CLI."
+      ]
+    }
+  }
+}

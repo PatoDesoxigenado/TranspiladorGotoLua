@@ -98,7 +98,7 @@ Para manter o projeto viável dentro do cronograma da disciplina, **não** serã
 
 O pipeline do transpilador será dividido em quatro módulos principais, com separação clara de responsabilidades:
 
-1. **Análise Léxica (*Lexer / Scanner*)**
+1. **Análise Léxica (*Lexer / Scanner*)** — veja os detalhes em [`internal/lexer/README.md`](./internal/lexer/README.md)
    - Reconhecimento de palavras-chave, identificadores, literais numéricos/string/booleanos e operadores.
    - **Ponto de atenção do Go:** *Automatic Semicolon Insertion (ASI)* — em Go, quebras de linha após certos tokens encerram instruções sem exigir `;`. O lexer (ou parser) precisa tratar quebras de linha de forma consistente para delimitar *statements*.
 2. **Análise Sintática (*Parser*)**
