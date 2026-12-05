@@ -61,6 +61,8 @@ func TestGenerateRejectsInvalidInput(t *testing.T) {
 		{`package main; func main() { fmt.Println(1) };`, "MISSING_FMT_IMPORT"},
 		{`package main; func main() { x := 09 };`, "09"},
 		{`package main; func main() { x := 9223372036854775808 };`, "9223372036854775808"},
+		{`package main; func main() { if 1 {} };`, "NON_BOOL_CONDITION"},
+		{`package main; func main() { { x := 1; _ = x }; _ = x };`, "UNDEFINED_NAME"},
 	} {
 		lua, err := generate(t, tt.src)
 		if err == nil || !strings.Contains(err.Error(), tt.message) || lua != "" {
@@ -93,8 +95,82 @@ func main() {
 	}
 }
 
+const conditionalsAndShadowing = `package main
+import "fmt"
+func main() {
+	x := 10
+	rotulo := "inicial"
+	if x < 5 {
+		rotulo = "menor"
+	} else if x == 10 {
+		x := x + 90
+		rotulo := "sombra:" + rotulo
+		if x == 100 {
+			var x string = "aninhado"
+			fmt.Println(x, rotulo)
+		}
+		x = x + 1
+		fmt.Println(x, rotulo)
+	} else {
+		rotulo = "outro"
+	}
+	{
+		x, novo := "bloco", x+5
+		fmt.Println(x, novo)
+	}
+	if false {
+		fmt.Println("nunca")
+	} else {
+		const x = 77
+		fmt.Println(x)
+	}
+	fmt.Println(x, rotulo)
+}
+`
+
+func TestGenerateConditionalsAndBlocks(t *testing.T) {
+	lua, err := generate(t, conditionalsAndShadowing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{
+		"local _locals = {}\n",
+		"  if (_locals[1] < 5) then\n",
+		"  elseif (_locals[1] == 10) then\n",
+		"  else\n",
+		"  do\n",
+		"  end\n",
+	} {
+		if !strings.Contains(lua, part) {
+			t.Errorf("missing %q in Lua:\n%s", part, lua)
+		}
+	}
+
+	onlyInnerVar := `package main
+import "fmt"
+func main() {
+	if true {
+		x := 42
+		fmt.Println(x)
+	}
+}
+`
+	innerLua, err := generate(t, onlyInnerVar)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(innerLua, "  local _locals = {}\n") {
+		t.Fatalf("expected _locals table when variable is declared only inside inner block:\n%s", innerLua)
+	}
+}
+
 func TestLuaMatchesGo(t *testing.T) {
-	compareGoLua(t, fixture)
+	t.Run("Scalar", func(t *testing.T) {
+		compareGoLua(t, fixture)
+	})
+	t.Run("ConditionalsAndShadowing", func(t *testing.T) {
+		compareGoLua(t, conditionalsAndShadowing)
+	})
 }
 
 func TestFloatPrintMatchesGo(t *testing.T) {

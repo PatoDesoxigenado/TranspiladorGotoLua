@@ -65,5 +65,25 @@ func main() {
 	fmt.Println(max, min, ratio, step)
 	step--
 	fmt.Println(step)
+	externa := 100
+	if externa < 0 {
+		fmt.Println("negativa")
+	} else if externa == 100 {
+		externa := "sombra-if"
+		fmt.Println(externa)
+	} else {
+		fmt.Println("outra")
+	}
+	{
+		externa := externa + 50
+		if externa == 150 {
+			var externa bool = true
+			fmt.Println(externa)
+		} else {
+			fmt.Println(false)
+		}
+		fmt.Println(externa)
+	}
+	fmt.Println(externa)
 	fmt.Println()
 }

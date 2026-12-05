@@ -71,6 +71,18 @@ type PrintlnStmt struct {
 	Args []Expr
 }
 
+type BlockStmt struct {
+	At    diagnostics.Position
+	Stmts []Stmt
+}
+
+type IfStmt struct {
+	At   diagnostics.Position
+	Cond Expr
+	Then *BlockStmt
+	Else Stmt
+}
+
 type Ident struct {
 	At   diagnostics.Position
 	Name string
@@ -121,6 +133,8 @@ func (n *ConstDecl) Pos() diagnostics.Position   { return n.At }
 func (n *AssignStmt) Pos() diagnostics.Position  { return n.Names[0].Pos() }
 func (n *IncDecStmt) Pos() diagnostics.Position  { return n.Name.Pos() }
 func (n *PrintlnStmt) Pos() diagnostics.Position { return n.At }
+func (n *BlockStmt) Pos() diagnostics.Position   { return n.At }
+func (n *IfStmt) Pos() diagnostics.Position      { return n.At }
 func (n *Ident) Pos() diagnostics.Position       { return n.At }
 func (n *IntLit) Pos() diagnostics.Position      { return n.At }
 func (n *StringLit) Pos() diagnostics.Position   { return n.At }
@@ -136,6 +150,8 @@ func (*ConstDecl) stmt()   {}
 func (*AssignStmt) stmt()  {}
 func (*IncDecStmt) stmt()  {}
 func (*PrintlnStmt) stmt() {}
+func (*BlockStmt) stmt()   {}
+func (*IfStmt) stmt()      {}
 
 func (*Ident) expr()      {}
 func (*IntLit) expr()     {}

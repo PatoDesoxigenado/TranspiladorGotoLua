@@ -40,6 +40,7 @@ const (
 	ErrAssignConst        = "ASSIGN_CONST"
 	ErrAssignmentArity    = "ASSIGNMENT_ARITY"
 	ErrInvalidAssignment  = "INVALID_ASSIGNMENT_TYPE"
+	ErrNonBoolCondition   = "NON_BOOL_CONDITION"
 )
 
 type valueType string
@@ -51,6 +52,44 @@ const (
 	boolType    valueType = "bool"
 	floatType   valueType = "float64"
 )
+
+type symbol struct {
+	decl  *ast.Ident
+	value operand
+	used  bool
+}
+
+type scope struct {
+	parent  *scope
+	symbols map[string]*symbol
+}
+
+func newScope(parent *scope) *scope {
+	return &scope{
+		parent:  parent,
+		symbols: make(map[string]*symbol),
+	}
+}
+
+func (s *scope) lookupLocal(name string) (*symbol, bool) {
+	sym, ok := s.symbols[name]
+	return sym, ok
+}
+
+func (s *scope) lookup(name string) (*symbol, bool) {
+	for cur := s; cur != nil; cur = cur.parent {
+		if sym, ok := cur.symbols[name]; ok {
+			return sym, true
+		}
+	}
+	return nil, false
+}
+
+func (s *scope) define(decl *ast.Ident, value operand) *symbol {
+	sym := &symbol{decl: decl, value: value}
+	s.symbols[decl.Name] = sym
+	return sym
+}
 
 // Check valida uma árvore produzida com sucesso pelo parser.
 func Check(file *ast.File) []diagnostics.Diagnostic {
@@ -73,8 +112,7 @@ type Analysis struct {
 func Analyze(file *ast.File) (Analysis, []diagnostics.Diagnostic) {
 	c := checker{
 		hasFmt: file.Import != nil && file.Import.Value == "fmt",
-		locals: make(map[string]operand),
-		used:   make(map[string]bool),
+		scope:  newScope(nil),
 		result: Analysis{
 			Integers:   make(map[ast.Expr]int64),
 			Floats:     make(map[ast.Expr]float64),
@@ -84,30 +122,15 @@ func Analyze(file *ast.File) (Analysis, []diagnostics.Diagnostic) {
 		},
 		collector: diagnostics.NewCollector(),
 	}
-	for _, stmt := range file.Main.Body {
-		switch s := stmt.(type) {
-		case *ast.ShortDecl:
-			c.shortDecl(s)
-		case *ast.VarDecl:
-			c.varDecl(s)
-		case *ast.ConstDecl:
-			c.constDecl(s)
-		case *ast.AssignStmt:
-			c.assignment(s)
-		case *ast.IncDecStmt:
-			c.incDec(s)
-		case *ast.PrintlnStmt:
-			c.println(s)
-		}
-	}
+	c.stmts(file.Main.Body)
 	// Evita diagnósticos em cascata quando já houve um erro de tipo ou resolução.
 	if !c.collector.HasErrors() {
 		if c.hasFmt && !c.fmtUsed {
 			c.error(ErrUnusedImport, file.Import.Pos(), `pacote "fmt" importado mas não utilizado`)
 		}
-		for _, decl := range c.variables {
-			if !c.used[decl.Name] {
-				c.error(ErrUnusedVariable, decl.Pos(), fmt.Sprintf("variável %q declarada mas não utilizada", decl.Name))
+		for _, sym := range c.variables {
+			if !sym.used {
+				c.error(ErrUnusedVariable, sym.decl.Pos(), fmt.Sprintf("variável %q declarada mas não utilizada", sym.decl.Name))
 			}
 		}
 	}
@@ -117,9 +140,8 @@ func Analyze(file *ast.File) (Analysis, []diagnostics.Diagnostic) {
 type checker struct {
 	hasFmt    bool
 	fmtUsed   bool
-	locals    map[string]operand
-	variables []*ast.Ident
-	used      map[string]bool
+	scope     *scope
+	variables []*symbol
 	result    Analysis
 	collector *diagnostics.Collector
 }
@@ -128,13 +150,73 @@ func (c *checker) error(code string, pos diagnostics.Position, message string) {
 	c.collector.AddError(diagnostics.PhaseSemantic, code, pos, message)
 }
 
+func (c *checker) withScope(fn func()) {
+	prev := c.scope
+	c.scope = newScope(prev)
+	fn()
+	c.scope = prev
+}
+
+func (c *checker) stmts(list []ast.Stmt) {
+	for _, s := range list {
+		c.stmt(s)
+	}
+}
+
+func (c *checker) stmt(stmt ast.Stmt) {
+	switch s := stmt.(type) {
+	case *ast.BlockStmt:
+		c.block(s)
+	case *ast.IfStmt:
+		c.ifStmt(s)
+	case *ast.ShortDecl:
+		c.shortDecl(s)
+	case *ast.VarDecl:
+		c.varDecl(s)
+	case *ast.ConstDecl:
+		c.constDecl(s)
+	case *ast.AssignStmt:
+		c.assignment(s)
+	case *ast.IncDecStmt:
+		c.incDec(s)
+	case *ast.PrintlnStmt:
+		c.println(s)
+	}
+}
+
+func (c *checker) block(b *ast.BlockStmt) {
+	c.withScope(func() {
+		c.stmts(b.Stmts)
+	})
+}
+
+func (c *checker) ifStmt(s *ast.IfStmt) {
+	c.checkBoolCondition(s.Cond)
+	c.block(s.Then)
+	if s.Else != nil {
+		c.stmt(s.Else)
+	}
+}
+
+func (c *checker) checkBoolCondition(cond ast.Expr) {
+	value := c.expr(cond)
+	if value.typ == invalidType {
+		return
+	}
+	if value.typ != boolType {
+		c.error(ErrNonBoolCondition, cond.Pos(), fmt.Sprintf("condição deve ser bool, não %s", value.typ))
+		return
+	}
+	c.assign(cond, value, boolType)
+}
+
 func (c *checker) shortDecl(s *ast.ShortDecl) {
 	if len(s.Names) != len(s.Values) {
 		c.reportArity(s.Define, len(s.Names), len(s.Values))
 		// Registre os novos nomes sem tipo para evitar erros subsequentes
 		// de nome não declarado decorrentes apenas da aridade inválida.
 		for _, name := range s.Names {
-			if _, exists := c.locals[name.Name]; name.Name != "_" && !exists {
+			if _, exists := c.scope.lookupLocal(name.Name); name.Name != "_" && !exists {
 				c.declareVariable(name, invalidType)
 			}
 		}
@@ -156,12 +238,12 @@ func (c *checker) shortDecl(s *ast.ShortDecl) {
 			continue
 		}
 		seen[name.Name] = true
-		if existing, exists := c.locals[name.Name]; exists {
-			if existing.constant {
+		if existing, exists := c.scope.lookupLocal(name.Name); exists {
+			if existing.value.constant {
 				c.error(ErrAssignConst, name.Pos(), fmt.Sprintf("não é possível atribuir à constante %q", name.Name))
 				badTarget = true
 			} else {
-				c.convert(rhs, value, existing.typ, ErrInvalidAssignment)
+				c.convert(rhs, value, existing.value.typ, ErrInvalidAssignment)
 			}
 			continue
 		}
@@ -179,8 +261,8 @@ func (c *checker) shortDecl(s *ast.ShortDecl) {
 }
 
 func (c *checker) declareVariable(name *ast.Ident, typ valueType) {
-	c.locals[name.Name] = operand{typ: typ, typed: true}
-	c.variables = append(c.variables, name)
+	sym := c.scope.define(name, operand{typ: typ, typed: true})
+	c.variables = append(c.variables, sym)
 }
 
 func (c *checker) varDecl(s *ast.VarDecl) {
@@ -188,7 +270,7 @@ func (c *checker) varDecl(s *ast.VarDecl) {
 	if s.Type != nil {
 		typ = c.declaredType(s.Type)
 	}
-	_, exists := c.locals[name]
+	_, exists := c.scope.lookupLocal(name)
 	if exists {
 		c.error(ErrVarRedeclaration, s.Name.Pos(), fmt.Sprintf("nome já declarado: %q", name))
 	}
@@ -206,7 +288,7 @@ func (c *checker) varDecl(s *ast.VarDecl) {
 
 func (c *checker) declaredType(name *ast.Ident) valueType {
 	typ := valueType(name.Name)
-	_, shadowed := c.locals[name.Name]
+	_, shadowed := c.scope.lookup(name.Name)
 	switch typ {
 	case intType, floatType, boolType, stringType:
 	default:
@@ -221,7 +303,7 @@ func (c *checker) declaredType(name *ast.Ident) valueType {
 
 func (c *checker) constDecl(s *ast.ConstDecl) {
 	name := s.Name.Name
-	_, exists := c.locals[name]
+	_, exists := c.scope.lookupLocal(name)
 	if exists {
 		c.error(ErrConstRedeclaration, s.Name.Pos(), fmt.Sprintf("nome já declarado: %q", name))
 	}
@@ -245,7 +327,7 @@ func (c *checker) constDecl(s *ast.ConstDecl) {
 		}
 	}
 	if name != "_" && !exists {
-		c.locals[name] = value
+		c.scope.define(s.Name, value)
 	}
 }
 
@@ -265,13 +347,13 @@ func (c *checker) assignment(s *ast.AssignStmt) {
 			c.assign(rhs, value, value.typ)
 			continue
 		}
-		dest, ok := c.locals[name.Name]
+		dest, ok := c.scope.lookup(name.Name)
 		if !ok {
 			c.error(ErrUndefinedName, name.Pos(), fmt.Sprintf("destino não é uma variável declarada: %q", name.Name))
-		} else if dest.constant {
+		} else if dest.value.constant {
 			c.error(ErrAssignConst, name.Pos(), fmt.Sprintf("não é possível atribuir à constante %q", name.Name))
 		} else {
-			c.convert(rhs, value, dest.typ, ErrInvalidAssignment)
+			c.convert(rhs, value, dest.value.typ, ErrInvalidAssignment)
 		}
 	}
 }
@@ -290,7 +372,7 @@ func (c *checker) incDec(s *ast.IncDecStmt) {
 }
 
 func (c *checker) println(s *ast.PrintlnStmt) {
-	if _, shadowed := c.locals["fmt"]; shadowed {
+	if _, shadowed := c.scope.lookup("fmt"); shadowed {
 		c.error(ErrNotPackage, s.Pos(), "fmt é uma variável local, não um pacote")
 	} else if !c.hasFmt {
 		c.error(ErrMissingFmtImport, s.Pos(), `fmt.Println requer import "fmt"`)
@@ -404,11 +486,11 @@ func (c *checker) expr(e ast.Expr) operand {
 		}
 		return operand{typ: floatType, decimal: value, constant: true}
 	case *ast.Ident:
-		if value, ok := c.locals[n.Name]; ok {
-			if !value.constant {
-				c.used[n.Name] = true
+		if sym, ok := c.scope.lookup(n.Name); ok {
+			if !sym.value.constant {
+				sym.used = true
 			}
-			return value
+			return sym.value
 		}
 		switch {
 		case n.Name == "_":

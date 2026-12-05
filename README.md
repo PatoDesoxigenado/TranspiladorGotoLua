@@ -34,6 +34,8 @@ lua5.4 programa.lua
 - Parênteses, `+`, `-`, `*` e `/` numéricos, `%` inteiro, sinais unários,
   concatenação de strings com `+`, comparações entre operandos compatíveis e
   `!`, `&&` e `||` booleanos, com curto-circuito.
+- Blocos `{ ... }` com escopo léxico próprio (incluindo sombreamento de nomes) e
+  condicionais `if`, `else if` e `else` com condições booleanas.
 - `fmt.Println` imprime `int`, `string`, `bool` e `float64`, com espaços entre
   argumentos e uma quebra de linha ao final. Para `float64`, a saída usa a
   menor representação decimal que recupera o valor, seguindo a notação do Go
@@ -44,7 +46,7 @@ dígitos (inclusive octal tradicional, como `010`), decimais como `3.14` e `.5`,
 `true`/`false` e strings entre aspas duplas. Os únicos escapes de string
 aceitos são `\n`, `\t`, `\r`, `\"` e `\\`. Não há literais com expoente,
 prefixos como `0x`/`0b`/`0o`, separadores `_`, strings cruas ou literais de
-runa. Estruturas de controle, slices, structs e funções auxiliares ainda não
+runa. Laços, `switch`, slices, structs e funções auxiliares ainda não
 são aceitos no modo Lua; `testdata/exemplo.go` é uma entrada para o lexer,
 não para a geração de Lua.
 

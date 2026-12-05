@@ -108,23 +108,52 @@ func (p *parser) main() *ast.FuncDecl {
 	name := p.expectLiteral(token.IDENT, "main")
 	p.expect(token.LPAREN)
 	p.expect(token.RPAREN)
-	p.expect(token.LBRACE)
-	f := &ast.FuncDecl{At: start.Pos, Name: ident(name)}
+	body := p.block()
+	return &ast.FuncDecl{At: start.Pos, Name: ident(name), Body: body.Stmts}
+}
+
+func (p *parser) block() *ast.BlockStmt {
+	open := p.expect(token.LBRACE)
+	b := &ast.BlockStmt{At: open.Pos}
 	for !p.failed && p.current().Type != token.RBRACE && p.current().Type != token.EOF {
 		if p.accept(token.SEMICOLON) {
 			continue // instrução vazia
 		}
-		f.Body = append(f.Body, p.statement())
+		b.Stmts = append(b.Stmts, p.statement())
 		if p.current().Type != token.RBRACE {
 			p.expect(token.SEMICOLON)
 		}
 	}
 	p.expect(token.RBRACE)
-	return f
+	return b
+}
+
+func (p *parser) ifStmt() *ast.IfStmt {
+	start := p.expect(token.IF)
+	cond := p.expression(1)
+	thenBlock := p.block()
+	stmt := &ast.IfStmt{
+		At:   start.Pos,
+		Cond: cond,
+		Then: thenBlock,
+	}
+	if p.accept(token.ELSE) {
+		if p.current().Type == token.IF {
+			stmt.Else = p.ifStmt()
+		} else {
+			stmt.Else = p.block()
+		}
+	}
+	return stmt
 }
 
 func (p *parser) statement() ast.Stmt {
-	if p.current().Type == token.CONST {
+	switch p.current().Type {
+	case token.LBRACE:
+		return p.block()
+	case token.IF:
+		return p.ifStmt()
+	case token.CONST:
 		start := p.take()
 		d := &ast.ConstDecl{At: start.Pos, Name: ident(p.expect(token.IDENT))}
 		if p.current().Type == token.IDENT {
@@ -133,8 +162,7 @@ func (p *parser) statement() ast.Stmt {
 		p.expect(token.ASSIGN)
 		d.Value = p.expression(1)
 		return d
-	}
-	if p.current().Type == token.VAR {
+	case token.VAR:
 		start := p.take()
 		d := &ast.VarDecl{
 			At:   start.Pos,

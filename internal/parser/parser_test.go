@@ -77,6 +77,11 @@ func TestRejectsUnsupportedOrMalformedSyntax(t *testing.T) {
 		{"package main\nfunc main() { x := \"\\q\" }", diagnostics.PhaseLexical, 2, 21},
 		{"package main\nfunc main() {\n", diagnostics.PhaseSyntactic, 3, 1},
 		{"package main\nfunc main() {}\nfunc main() {}", diagnostics.PhaseSyntactic, 3, 1},
+		{"package main\nfunc main() {\nif x > 0\n{\n}\n}", diagnostics.PhaseSyntactic, 3, 9},
+		{"package main\nfunc main() {\nif true {\n}\nelse {\n}\n}", diagnostics.PhaseSyntactic, 5, 1},
+		{"package main\nfunc main() { if { } }", diagnostics.PhaseSyntactic, 2, 18},
+		{"package main\nfunc main() { if true {} else x = 1 }", diagnostics.PhaseSyntactic, 2, 31},
+		{"package main\nfunc main() { if true {} x := 1 }", diagnostics.PhaseSyntactic, 2, 26},
 	} {
 		t.Run(tt.src, func(t *testing.T) {
 			file, diags := parser.Parse("test.go", tt.src)
@@ -138,6 +143,53 @@ func TestTypedVarAndLiterals(t *testing.T) {
 	}
 	if len(d.Names) != 2 || len(d.Values) != 2 || d.Names[1].Name != "c" || d.Values[0].(*ast.Ident).Name != "i" {
 		t.Fatalf("unexpected short declaration: %#v", d)
+	}
+}
+
+func TestBlocksAndConditionals(t *testing.T) {
+	src := `package main
+func main() {
+	{
+		{}
+		x := 1
+		_ = x
+	}
+	if a > 0 {
+		y = 1
+	} else if a < 0 {
+		y = -1
+	} else
+	{
+		if ok {
+			y = 2
+		} else
+		if alt {
+			y = 3
+		}
+	}
+}`
+	file, ds := parser.Parse("test.go", src)
+	if file == nil || len(ds) != 0 {
+		t.Fatalf("Parse: %v", ds)
+	}
+	if len(file.Main.Body) != 2 {
+		t.Fatalf("len(Body) = %d, want 2", len(file.Main.Body))
+	}
+	blk := file.Main.Body[0].(*ast.BlockStmt)
+	if len(blk.Stmts) != 3 {
+		t.Fatalf("len(blk.Stmts) = %d, want 3", len(blk.Stmts))
+	}
+	if innerBlk := blk.Stmts[0].(*ast.BlockStmt); len(innerBlk.Stmts) != 0 {
+		t.Fatalf("expected empty inner block, got %#v", innerBlk)
+	}
+
+	topIf := file.Main.Body[1].(*ast.IfStmt)
+	elseIf := topIf.Else.(*ast.IfStmt)
+	elseBlk := elseIf.Else.(*ast.BlockStmt)
+	nestedIf := elseBlk.Stmts[0].(*ast.IfStmt)
+	nestedElseIf := nestedIf.Else.(*ast.IfStmt)
+	if len(topIf.Then.Stmts) != 1 || len(elseIf.Then.Stmts) != 1 || len(nestedElseIf.Then.Stmts) != 1 || nestedElseIf.Else != nil {
+		t.Fatalf("unexpected conditional AST: %#v", topIf)
 	}
 }
 

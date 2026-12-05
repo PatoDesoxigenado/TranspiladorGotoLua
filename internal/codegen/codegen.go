@@ -23,70 +23,13 @@ func Generate(file *ast.File) (string, error) {
 	if len(ds) != 0 {
 		return "", fmt.Errorf("%s", ds[0].String())
 	}
-	e := emitter{locals: make(map[string]binding), constants: result}
-	for _, stmt := range file.Main.Body {
-		switch s := stmt.(type) {
-		case *ast.ShortDecl:
-			if len(s.Names) == 1 {
-				value, err := e.expr(s.Values[0])
-				if err != nil {
-					return "", err
-				}
-				e.declare(s.Names[0].Name, value)
-			} else if err := e.writeValues(s.Names, s.Values, true); err != nil {
-				return "", err
-			}
-		case *ast.VarDecl:
-			var value binding
-			if s.Value != nil {
-				var err error
-				value, err = e.expr(s.Value)
-				if err != nil {
-					return "", err
-				}
-			} else {
-				switch s.Type.Name {
-				case "int":
-					value = binding{text: "0"}
-				case "string":
-					value = binding{text: `""`, str: true}
-				case "bool":
-					value = binding{text: "false"}
-				case "float64":
-					value = binding{text: "0.0"}
-				}
-			}
-			e.declare(s.Name.Name, value)
-		case *ast.ConstDecl:
-			// As constantes são emitidas já convertidas nos pontos de uso.
-		case *ast.AssignStmt:
-			if err := e.writeValues(s.Names, s.Values, false); err != nil {
-				return "", err
-			}
-		case *ast.IncDecStmt:
-			dest, err := e.expr(s.Name)
-			if err != nil {
-				return "", err
-			}
-			op := "+"
-			if s.Op == token.DEC {
-				op = "-"
-			}
-			// Lua opera com inteiros quando ambos os operandos são
-			// inteiros; um destino float produz um resultado float.
-			fmt.Fprintf(&e.body, "  %s = %s %s 1\n", dest.text, dest.text, op)
-		case *ast.PrintlnStmt:
-			e.needsPrintln = true
-			var args []string
-			for _, arg := range s.Args {
-				value, err := e.expr(arg)
-				if err != nil {
-					return "", err
-				}
-				args = append(args, value.text)
-			}
-			fmt.Fprintf(&e.body, "  _println(%s)\n", strings.Join(args, ", "))
-		}
+	e := emitter{
+		scope:     newEmitScope(nil),
+		indent:    1,
+		constants: result,
+	}
+	if err := e.stmts(file.Main.Body); err != nil {
+		return "", err
 	}
 	var out strings.Builder
 	if e.needsPrintln {
@@ -104,7 +47,7 @@ func Generate(file *ast.File) (string, error) {
 		out.WriteString(stringCompareHelper)
 	}
 	out.WriteString("local function _main()\n")
-	if len(e.locals) != 0 {
+	if e.nextSlot != 0 {
 		out.WriteString("  local _locals = {}\n")
 	}
 	out.WriteString(e.body.String())
@@ -151,8 +94,31 @@ type binding struct {
 	str  bool
 }
 
+type emitScope struct {
+	parent *emitScope
+	vars   map[string]binding
+}
+
+func newEmitScope(parent *emitScope) *emitScope {
+	return &emitScope{
+		parent: parent,
+		vars:   make(map[string]binding),
+	}
+}
+
+func (s *emitScope) lookup(name string) (binding, bool) {
+	for cur := s; cur != nil; cur = cur.parent {
+		if b, ok := cur.vars[name]; ok {
+			return b, true
+		}
+	}
+	return binding{}, false
+}
+
 type emitter struct {
-	locals             map[string]binding
+	scope              *emitScope
+	nextSlot           int
+	indent             int
 	constants          semantic.Analysis
 	body               strings.Builder
 	needsPrintln       bool
@@ -160,48 +126,193 @@ type emitter struct {
 	needsStringCompare bool
 }
 
+func (e *emitter) pad() string {
+	return strings.Repeat("  ", e.indent)
+}
+
+func (e *emitter) withBlockScope(fn func() error) error {
+	prev := e.scope
+	e.scope = newEmitScope(prev)
+	e.indent++
+	err := fn()
+	e.indent--
+	e.scope = prev
+	return err
+}
+
+func (e *emitter) stmts(list []ast.Stmt) error {
+	for _, stmt := range list {
+		if err := e.stmt(stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (e *emitter) stmt(stmt ast.Stmt) error {
+	switch s := stmt.(type) {
+	case *ast.BlockStmt:
+		fmt.Fprintf(&e.body, "%sdo\n", e.pad())
+		if err := e.withBlockScope(func() error {
+			return e.stmts(s.Stmts)
+		}); err != nil {
+			return err
+		}
+		fmt.Fprintf(&e.body, "%send\n", e.pad())
+	case *ast.IfStmt:
+		return e.ifStmt(s)
+	case *ast.ShortDecl:
+		if len(s.Names) == 1 {
+			value, err := e.expr(s.Values[0])
+			if err != nil {
+				return err
+			}
+			e.declare(s.Names[0].Name, value)
+		} else if err := e.writeValues(s.Names, s.Values, true); err != nil {
+			return err
+		}
+	case *ast.VarDecl:
+		var value binding
+		if s.Value != nil {
+			var err error
+			value, err = e.expr(s.Value)
+			if err != nil {
+				return err
+			}
+		} else {
+			switch s.Type.Name {
+			case "int":
+				value = binding{text: "0"}
+			case "string":
+				value = binding{text: `""`, str: true}
+			case "bool":
+				value = binding{text: "false"}
+			case "float64":
+				value = binding{text: "0.0"}
+			}
+		}
+		e.declare(s.Name.Name, value)
+	case *ast.ConstDecl:
+		// As constantes são emitidas já convertidas nos pontos de uso.
+	case *ast.AssignStmt:
+		if err := e.writeValues(s.Names, s.Values, false); err != nil {
+			return err
+		}
+	case *ast.IncDecStmt:
+		dest, err := e.expr(s.Name)
+		if err != nil {
+			return err
+		}
+		op := "+"
+		if s.Op == token.DEC {
+			op = "-"
+		}
+		// Lua opera com inteiros quando ambos os operandos são
+		// inteiros; um destino float produz um resultado float.
+		fmt.Fprintf(&e.body, "%s%s = %s %s 1\n", e.pad(), dest.text, dest.text, op)
+	case *ast.PrintlnStmt:
+		e.needsPrintln = true
+		var args []string
+		for _, arg := range s.Args {
+			value, err := e.expr(arg)
+			if err != nil {
+				return err
+			}
+			args = append(args, value.text)
+		}
+		fmt.Fprintf(&e.body, "%s_println(%s)\n", e.pad(), strings.Join(args, ", "))
+	default:
+		return fmt.Errorf("instrução sem suporte: %T", stmt)
+	}
+	return nil
+}
+
+func (e *emitter) ifStmt(s *ast.IfStmt) error {
+	keyword := "if"
+	for cur := s; ; {
+		cond, err := e.expr(cur.Cond)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&e.body, "%s%s %s then\n", e.pad(), keyword, cond.text)
+		if err := e.withBlockScope(func() error {
+			return e.stmts(cur.Then.Stmts)
+		}); err != nil {
+			return err
+		}
+		switch next := cur.Else.(type) {
+		case nil:
+			fmt.Fprintf(&e.body, "%send\n", e.pad())
+			return nil
+		case *ast.IfStmt:
+			keyword = "elseif"
+			cur = next
+		case *ast.BlockStmt:
+			fmt.Fprintf(&e.body, "%selse\n", e.pad())
+			if err := e.withBlockScope(func() error {
+				return e.stmts(next.Stmts)
+			}); err != nil {
+				return err
+			}
+			fmt.Fprintf(&e.body, "%send\n", e.pad())
+			return nil
+		default:
+			return fmt.Errorf("ramo else sem suporte: %T", cur.Else)
+		}
+	}
+}
+
 func (e *emitter) declare(name string, value binding) {
 	if name == "_" {
-		fmt.Fprintf(&e.body, "  do local _ = %s end\n", value.text)
+		fmt.Fprintf(&e.body, "%sdo local _ = %s end\n", e.pad(), value.text)
 		return
 	}
 	// Índices não colidem com nomes Lua nem consomem um registrador por variável.
 	b := e.allocate(name, value.str)
-	fmt.Fprintf(&e.body, "  %s = %s\n", b.text, value.text)
+	fmt.Fprintf(&e.body, "%s%s = %s\n", e.pad(), b.text, value.text)
 }
 
 func (e *emitter) allocate(name string, str bool) binding {
-	b := binding{text: fmt.Sprintf("_locals[%d]", len(e.locals)+1), str: str}
-	e.locals[name] = b
+	e.nextSlot++
+	b := binding{text: fmt.Sprintf("_locals[%d]", e.nextSlot), str: str}
+	e.scope.vars[name] = b
 	return b
 }
 
 func (e *emitter) writeValues(names []*ast.Ident, values []ast.Expr, define bool) error {
 	// Go avalia todos os valores antes de gravar os destinos da esquerda
 	// para a direita, inclusive quando o mesmo destino aparece duas vezes.
-	e.body.WriteString("  do\n    local _rhs = {}\n")
+	pad := e.pad()
+	innerPad := pad + "  "
+	fmt.Fprintf(&e.body, "%sdo\n%slocal _rhs = {}\n", pad, innerPad)
 	stringsByIndex := make([]bool, len(values))
 	for i, rhs := range values {
 		value, err := e.expr(rhs)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(&e.body, "    _rhs[%d] = %s\n", i+1, value.text)
+		fmt.Fprintf(&e.body, "%s_rhs[%d] = %s\n", innerPad, i+1, value.text)
 		stringsByIndex[i] = value.str
 	}
 	for i, name := range names {
 		if name.Name != "_" {
-			dest, exists := e.locals[name.Name]
-			if !exists {
-				if !define {
+			var dest binding
+			var exists bool
+			if define {
+				dest, exists = e.scope.vars[name.Name]
+				if !exists {
+					dest = e.allocate(name.Name, stringsByIndex[i])
+				}
+			} else {
+				dest, exists = e.scope.lookup(name.Name)
+				if !exists {
 					return fmt.Errorf("%s: sem destino Lua para %q", name.Pos(), name.Name)
 				}
-				dest = e.allocate(name.Name, stringsByIndex[i])
 			}
-			fmt.Fprintf(&e.body, "    %s = _rhs[%d]\n", dest.text, i+1)
+			fmt.Fprintf(&e.body, "%s%s = _rhs[%d]\n", innerPad, dest.text, i+1)
 		}
 	}
-	e.body.WriteString("  end\n")
+	fmt.Fprintf(&e.body, "%send\n", pad)
 	return nil
 }
 
@@ -233,7 +344,7 @@ func (e *emitter) expr(expr ast.Expr) (binding, error) {
 	case *ast.BoolLit:
 		return binding{text: strconv.FormatBool(n.Value)}, nil
 	case *ast.Ident:
-		if b, ok := e.locals[n.Name]; ok {
+		if b, ok := e.scope.lookup(n.Name); ok {
 			return b, nil
 		}
 		return binding{}, fmt.Errorf("%s: sem valor Lua para %q", n.Pos(), n.Name)
