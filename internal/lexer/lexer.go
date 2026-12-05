@@ -293,17 +293,16 @@ func (l *Lexer) handleBlockComment() (token.Token, bool) {
 	l.readChar() // '/'
 	l.readChar() // '*'
 
-	sawNewline := false
+	var firstNewline diagnostics.Position
 	for l.ch != 0 {
-		if l.ch == '\n' {
-			sawNewline = true
+		if l.ch == '\n' && firstNewline.Line == 0 {
+			firstNewline = l.currentPos()
 		}
 		if l.ch == '*' && l.peekChar() == '/' {
-			endPos := l.currentPos()
-			l.readChar() // '*'
+			l.readChar()
 			l.readChar() // '/'
-			if sawNewline && l.insertSemi {
-				return l.newSyntheticSemicolon(endPos), true
+			if firstNewline.Line != 0 && l.insertSemi {
+				return l.newSyntheticSemicolon(firstNewline), true
 			}
 			return token.Token{}, false
 		}

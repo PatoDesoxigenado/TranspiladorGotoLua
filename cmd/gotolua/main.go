@@ -10,9 +10,11 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"TranspiladorGotoLua/internal/codegen"
 	"TranspiladorGotoLua/internal/diagnostics"
 	"TranspiladorGotoLua/internal/lexer"
 	"TranspiladorGotoLua/internal/observability"
+	"TranspiladorGotoLua/internal/parser"
 	"TranspiladorGotoLua/internal/token"
 )
 
@@ -27,6 +29,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 
 	showLex := fs.Bool("lex", true, "exibe a tabela de tokens gerada pelo analisador léxico")
+	emitLua := fs.Bool("emit-lua", false, "emite Lua em vez da tabela de tokens")
 	logLevelRaw := fs.String("log-level", "info", "nível de log estruturado (debug, info, warn, error)")
 	logFormatRaw := fs.String("log-format", "text", "formato do log estruturado (text, json)")
 
@@ -76,6 +79,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
+	if *emitLua {
+		return transpile(displayName, src, stdout, stderr)
+	}
+
 	collector := diagnostics.NewCollector()
 	lx := lexer.New(displayName, src, collector, logger)
 	tokens, _ := lx.Tokenize()
@@ -92,6 +99,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 
 	if collector.HasErrors() {
+		return 1
+	}
+	return 0
+}
+
+func transpile(file, src string, stdout, stderr io.Writer) int {
+	tree, ds := parser.Parse(file, src)
+	for _, d := range ds {
+		fmt.Fprintln(stderr, d.String())
+	}
+	if tree == nil {
+		return 1
+	}
+	lua, err := codegen.Generate(tree)
+	if err != nil {
+		fmt.Fprintf(stderr, "erro: %v\n", err)
+		return 1
+	}
+	if _, err := io.WriteString(stdout, lua); err != nil {
+		fmt.Fprintf(stderr, "erro ao escrever Lua: %v\n", err)
 		return 1
 	}
 	return 0
