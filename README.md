@@ -2,9 +2,73 @@
 
 Projeto da disciplina de **Compiladores (2026.2)** — Transpilador *source-to-source* que traduz um subconjunto bem definido da linguagem **Go** para **Lua**.
 
-> **Status do Projeto:** Especificação de escopo e requisitos arquiteturais (pré-implementação).
+> **Status do Projeto:** Pipeline mínimo implementado. As seções de escopo e arquitetura abaixo descrevem funcionalidades planejadas, não necessariamente disponíveis hoje.
 >
-> **Navegação no Repositório:** O arquivo [`project-graph.md`](./project-graph.md) mantém um mapa estrutural e visual (com grafo Mermaid e links entre arquivos) para facilitar a visualização e navegação do projeto pelo grupo, evitando esforço desnecessário ao explorar a base de código. E para agentes de I.A utilizados, lembrar de se tornar uma diretriz ler grafo antes de qualquer leitura de arquivo para evitar busca desnecessária, podendo assim formar uma lista de arquivos úteis antes de ler qualquer um.
+> **Navegação no Repositório:** O arquivo [`project-graph.md`](./project-graph.md) mantém um mapa estrutural do projeto, com grafo Mermaid e links entre arquivos.
+
+---
+
+## Uso atual
+
+Por padrão, a CLI exibe a tabela de tokens. Use `-emit-lua` para emitir Lua no
+`stdout` em vez dos tokens. As flags devem vir antes do arquivo de entrada.
+Diagnósticos vão para o `stderr`; erros de análise ou geração retornam status
+diferente de zero sem emitir Lua.
+
+```sh
+go run ./cmd/gotolua testdata/transpilacao.go
+go run ./cmd/gotolua -emit-lua testdata/transpilacao.go > programa.lua
+lua5.4 programa.lua
+```
+
+### Subconjunto implementado
+
+- Um arquivo com `package main`, `func main()` sem parâmetros nem retorno e,
+  se houver chamada a `fmt.Println`, `import "fmt"`.
+- Dentro de `main`, variáveis escalares `int`, `string`, `bool` e `float64`:
+  `var x T` (valor zero), `var x T = expr` e `var x = expr`. Também são aceitos
+  `const nome = expr` e `const nome T = expr`, um nome por declaração `var` ou
+  `const`. Declarações curtas e atribuições aceitam listas de identificadores e
+  expressões, como `a, b := 1, 2` e `a, b = b, a`. Variáveis `int` e
+  `float64` aceitam `x++` e `x--` como instruções, não como expressões.
+- Parênteses, `+`, `-`, `*` e `/` numéricos, `%` inteiro, sinais unários,
+  concatenação de strings com `+`, comparações entre operandos compatíveis e
+  `!`, `&&` e `||` booleanos, com curto-circuito.
+- `fmt.Println` imprime `int`, `string`, `bool` e `float64`, com espaços entre
+  argumentos e uma quebra de linha ao final. Para `float64`, a saída usa a
+  menor representação decimal que recupera o valor, seguindo a notação do Go
+  (incluindo `NaN`, `+Inf`, `-Inf` e `-0`).
+
+O [lexer](./internal/lexer/README.md) reconhece inteiros escritos apenas com
+dígitos (inclusive octal tradicional, como `010`), decimais como `3.14` e `.5`,
+`true`/`false` e strings entre aspas duplas. Os únicos escapes de string
+aceitos são `\n`, `\t`, `\r`, `\"` e `\\`. Não há literais com expoente,
+prefixos como `0x`/`0b`/`0o`, separadores `_`, strings cruas ou literais de
+runa. Estruturas de controle, slices, structs e funções auxiliares ainda não
+são aceitos no modo Lua; `testdata/exemplo.go` é uma entrada para o lexer,
+não para a geração de Lua.
+
+### Runtime e verificação
+
+O código gerado requer **Lua 5.3 ou 5.4 com inteiros de 64 bits**. O tipo
+`int` do subconjunto tem 64 bits, independentemente da arquitetura do
+compilador Go usado para construir a CLI.
+Para imprimir `float64`, use um Lua com números de ponto flutuante IEEE 754
+de 64 bits (a configuração usual). O formatador depende do arredondamento ao
+mais próximo da biblioteca C e da localidade numérica `C` (ou equivalente
+com ponto decimal). Use `LC_ALL=C lua5.4 programa.lua` se o ambiente alterar
+a localidade numérica padrão.
+
+Para comparar o `stdout` do mesmo arquivo Go executado por `go run` e pelos
+dois interpretadores, instale `lua5.3` e `lua5.4` com inteiros de 64 bits e
+execute:
+
+```sh
+GOTOLUA_REQUIRE_LUA=1 go test -v ./cmd/gotolua -run '^TestCLI' -count=1
+```
+
+Sem `GOTOLUA_REQUIRE_LUA=1`, cada comparação cujo interpretador estiver
+ausente é marcada como pulada. A CI instala e exige ambos.
 
 ---
 
@@ -24,7 +88,7 @@ A escolha desse par de linguagens traz desafios reais e didáticos de compilaç�
 | :--- | :--- | :--- | :--- |
 | **Tipagem** | Estática e forte | Dinâmica | Toda a checagem e inferência (`:=`) acontece na **Análise Semântica** antes de gerar o Lua. |
 | **Operador `+`** | Soma numérica **ou** concatenação de strings | `+` (soma) e `..` (concatenação) | O gerador de código depende do tipo resolvido na análise semântica para escolher `+` ou `..`. |
-| **Divisão inteira** | `5 / 2` resulta em `2` (para `int`) | `5 / 2` resulta em `2.5` | Emitir `5 // 2` (Lua 5.3+) ou `math.floor(5 / 2)` quando ambos os operandos forem `int`. |
+| **Divisão inteira** | Trunca em direção a zero | `//` arredonda para baixo | Ajustar o quociente e o resto para operandos com sinais diferentes. |
 | **Operadores** | `!=`, `&&`, `\|\|`, `!` | `~=`, `and`, `or`, `not` | Mapeamento direto de tokens/nós na geração de código. |
 | **Indexação** | Base `0` (`arr[0]`) | Base `1` (`arr[1]`) | Ajuste automático de índice (`idx + 1`) ao acessar arrays/slices e `i - 1` em `ipairs`. |
 | **Múltiplos retornos** | `return a, b` | `return a, b` | Suporte nativo em ambas as linguagens — tradução direta e elegante. |
@@ -33,7 +97,7 @@ A escolha desse par de linguagens traz desafios reais e didáticos de compilaç�
 
 ---
 
-## 3. Escopo Definido (O que o Transpilador Suporta)
+## 3. Escopo Planejado
 
 ### 3.1. Variáveis, Constantes e Escopo
 - Declaração explícita com ou sem inicialização:
@@ -44,7 +108,8 @@ A escolha desse par de linguagens traz desafios reais e didáticos de compilaç�
 - Constantes simples:
   - `const PI = 3.14159` (verificação de imutabilidade na análise semântica)
 - Atribuição simples e múltipla (`a, b = b, a`).
-- Declaração de variáveis sempre emitidas com `local` em Lua para respeitar o escopo de bloco do Go.
+- As variáveis usam armazenamento local em Lua. No modo atual, ocupam posições
+  em uma tabela local a `main`, sem exigir uma declaração `local` por variável.
 
 ### 3.2. Tipos de Dados
 - **Primitivos:** `int`, `float64`, `string`, `bool`.
@@ -78,7 +143,7 @@ A escolha desse par de linguagens traz desafios reais e didáticos de compilaç�
 - Função `func main()`: definida normalmente em Lua e invocada automaticamente ao final do arquivo gerado (`main()`).
 
 ### 3.7. Entrada/Saída Mínima (Para Testes Executáveis)
-- Suporte simulado a `fmt.Println(...)` $\rightarrow$ `print(...)` e `fmt.Printf(...)` $\rightarrow$ `io.write(string.format(...))`, permitindo rodar e validar os programas gerados diretamente no interpretador Lua.
+- O suporte atual a `fmt.Println(...)` usa `io.write` para reproduzir os espaços e a quebra de linha do Go. `fmt.Printf(...)` permanece planejado.
 
 ---
 
@@ -117,7 +182,7 @@ O pipeline do transpilador será dividido em quatro módulos principais, com sep
 
 ---
 
-## 6. Exemplo Ilustrativo da Transpilação
+## 6. Exemplo Ilustrativo do Escopo Planejado
 
 ### Entrada (`exemplo.go`)
 ```go
@@ -185,7 +250,7 @@ main()
 
 ---
 
-## 7. Estratégia de Validação (Quando Implementado)
+## 7. Estratégia de Validação
 
 - **Testes Unitários por Fase:** validar tokens do lexer, estrutura da AST no parser e rejeição de programas inválidos na análise semântica (ex.: soma de `int` com `string`, variável fora de escopo, retorno incompatível).
 - **Testes *End-to-End*:** transpilar scripts `.go` de teste, executar os arquivos `.lua` resultantes usando o interpretador `lua` (5.3+) e comparar a saída padrão (`stdout`) com o comportamento esperado em Go.
