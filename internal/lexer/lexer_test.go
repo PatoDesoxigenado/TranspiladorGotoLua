@@ -126,7 +126,7 @@ func TestASIRules(t *testing.T) {
 	}{
 		{
 			name: "gatilhos de ASI em quebras de linha",
-			src: "x := 1\ny := 2.5\ns := \"ok\"\nb := true\nc := false\ni++\nj--\nreturn\nbreak\ncontinue\nf()\na[0]\n}",
+			src:  "x := 1\ny := 2.5\ns := \"ok\"\nb := true\nc := false\ni++\nj--\nreturn\nbreak\ncontinue\nf()\na[0]\n}",
 			want: []expectedToken{
 				{token.IDENT, "x", false}, {token.DEFINE, ":=", false}, {token.INT, "1", false}, {token.SEMICOLON, ";", true},
 				{token.IDENT, "y", false}, {token.DEFINE, ":=", false}, {token.FLOAT, "2.5", false}, {token.SEMICOLON, ";", true},
@@ -146,7 +146,7 @@ func TestASIRules(t *testing.T) {
 		},
 		{
 			name: "não insere ASI após operadores e delimitadores de abertura",
-			src: "x := 1 +\n2,\n(\n{\na =\n3",
+			src:  "x := 1 +\n2,\n(\n{\na =\n3",
 			want: []expectedToken{
 				{token.IDENT, "x", false}, {token.DEFINE, ":=", false}, {token.INT, "1", false}, {token.PLUS, "+", false},
 				{token.INT, "2", false}, {token.COMMA, ",", false},

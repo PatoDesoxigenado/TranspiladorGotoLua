@@ -43,6 +43,7 @@ func TestCLIInvalidLua(t *testing.T) {
 		{"INTEGER_OVERFLOW", `x := 9223372036854775807 + 1`},
 		{"ASSIGN_CONST", "const x = 1; x = 2"},
 		{"UNUSED_VARIABLE", "var unused = 1"},
+		{"NON_BOOL_CONDITION", "if 1 {}"},
 	} {
 		t.Run(tc.phase, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "invalid.go")

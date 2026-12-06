@@ -66,7 +66,6 @@ func TestRejectsUnsupportedOrMalformedSyntax(t *testing.T) {
 	}{
 		{"package other\nfunc main() {}", diagnostics.PhaseSyntactic, 1, 9},
 		{"package main\nimport \"os\"\nfunc main() {}", diagnostics.PhaseSyntactic, 2, 8},
-		{"package main\nfunc main(x int) {}", diagnostics.PhaseSyntactic, 2, 11},
 		{"package main\nfunc main() { x, := 1, 2 }", diagnostics.PhaseSyntactic, 2, 18},
 		{"package main\nfunc main() { x := y++ }", diagnostics.PhaseSyntactic, 2, 21},
 		{"package main\nfunc main() { var x }", diagnostics.PhaseSyntactic, 2, 21},
@@ -76,7 +75,19 @@ func TestRejectsUnsupportedOrMalformedSyntax(t *testing.T) {
 		{"package main\nfunc main() { x := 1 y := 2 }", diagnostics.PhaseSyntactic, 2, 22},
 		{"package main\nfunc main() { x := \"\\q\" }", diagnostics.PhaseLexical, 2, 21},
 		{"package main\nfunc main() {\n", diagnostics.PhaseSyntactic, 3, 1},
-		{"package main\nfunc main() {}\nfunc main() {}", diagnostics.PhaseSyntactic, 3, 1},
+		{"package main\nfunc f(x) {}\nfunc main() {}", diagnostics.PhaseSyntactic, 2, 9},
+		{"package main\nfunc f() (int, bool) {}\nfunc main() {}", diagnostics.PhaseSyntactic, 2, 10},
+		{"package main\nfunc main() { return 1, 2 }", diagnostics.PhaseSyntactic, 2, 23},
+		{"package main\nfunc main() {\nfor x < 10\n{\n}\n}", diagnostics.PhaseSyntactic, 3, 11},
+		{"package main\nfunc main() {\nfor i := 0; i < 10; i++\n{\n}\n}", diagnostics.PhaseSyntactic, 3, 24},
+		{"package main\nfunc main() { for i := 0; i < 10; j := 1 {} }", diagnostics.PhaseSyntactic, 2, 37},
+		{"package main\nfunc main() { for var i int = 0; i < 10; i++ {} }", diagnostics.PhaseSyntactic, 2, 19},
+		{"package main\nfunc main() { for (i := 0; i < 10; i++) {} }", diagnostics.PhaseSyntactic, 2, 22},
+		{"package main\nfunc main() {\nif x > 0\n{\n}\n}", diagnostics.PhaseSyntactic, 3, 9},
+		{"package main\nfunc main() {\nif true {\n}\nelse {\n}\n}", diagnostics.PhaseSyntactic, 5, 1},
+		{"package main\nfunc main() { if { } }", diagnostics.PhaseSyntactic, 2, 18},
+		{"package main\nfunc main() { if true {} else x = 1 }", diagnostics.PhaseSyntactic, 2, 31},
+		{"package main\nfunc main() { if true {} x := 1 }", diagnostics.PhaseSyntactic, 2, 26},
 	} {
 		t.Run(tt.src, func(t *testing.T) {
 			file, diags := parser.Parse("test.go", tt.src)
@@ -138,6 +149,157 @@ func TestTypedVarAndLiterals(t *testing.T) {
 	}
 	if len(d.Names) != 2 || len(d.Values) != 2 || d.Names[1].Name != "c" || d.Values[0].(*ast.Ident).Name != "i" {
 		t.Fatalf("unexpected short declaration: %#v", d)
+	}
+}
+
+func TestBlocksAndConditionals(t *testing.T) {
+	src := `package main
+func main() {
+	{
+		{}
+		x := 1
+		_ = x
+	}
+	if a > 0 {
+		y = 1
+	} else if a < 0 {
+		y = -1
+	} else
+	{
+		if ok {
+			y = 2
+		} else
+		if alt {
+			y = 3
+		}
+	}
+}`
+	file, ds := parser.Parse("test.go", src)
+	if file == nil || len(ds) != 0 {
+		t.Fatalf("Parse: %v", ds)
+	}
+	if len(file.Main.Body) != 2 {
+		t.Fatalf("len(Body) = %d, want 2", len(file.Main.Body))
+	}
+	blk := file.Main.Body[0].(*ast.BlockStmt)
+	if len(blk.Stmts) != 3 {
+		t.Fatalf("len(blk.Stmts) = %d, want 3", len(blk.Stmts))
+	}
+	if innerBlk := blk.Stmts[0].(*ast.BlockStmt); len(innerBlk.Stmts) != 0 {
+		t.Fatalf("expected empty inner block, got %#v", innerBlk)
+	}
+
+	topIf := file.Main.Body[1].(*ast.IfStmt)
+	elseIf := topIf.Else.(*ast.IfStmt)
+	elseBlk := elseIf.Else.(*ast.BlockStmt)
+	nestedIf := elseBlk.Stmts[0].(*ast.IfStmt)
+	nestedElseIf := nestedIf.Else.(*ast.IfStmt)
+	if len(topIf.Then.Stmts) != 1 || len(elseIf.Then.Stmts) != 1 || len(nestedElseIf.Then.Stmts) != 1 || nestedElseIf.Else != nil {
+		t.Fatalf("unexpected conditional AST: %#v", topIf)
+	}
+}
+
+func TestForLoopsAndBranches(t *testing.T) {
+	src := `package main
+func main() {
+	for i := 0; i < 10; i++ {
+		if i == 2 {
+			continue
+		}
+		break
+	}
+	for x > 0 {
+		x--
+	}
+	for {
+		break
+	}
+	for prep(); check(x); step(x) {
+	}
+}`
+	file, ds := parser.Parse("test.go", src)
+	if file == nil || len(ds) != 0 {
+		t.Fatalf("Parse: %v", ds)
+	}
+	if len(file.Main.Body) != 4 {
+		t.Fatalf("len(Body) = %d, want 4", len(file.Main.Body))
+	}
+
+	classic := file.Main.Body[0].(*ast.ForStmt)
+	if classic.Init == nil || classic.Cond == nil || classic.Post == nil || len(classic.Body.Stmts) != 2 {
+		t.Fatalf("unexpected classic for: %#v", classic)
+	}
+	if cont := classic.Body.Stmts[0].(*ast.IfStmt).Then.Stmts[0].(*ast.BranchStmt); cont.Kind != token.CONTINUE {
+		t.Fatalf("expected continue, got %#v", cont)
+	}
+	if brk := classic.Body.Stmts[1].(*ast.BranchStmt); brk.Kind != token.BREAK {
+		t.Fatalf("expected break, got %#v", brk)
+	}
+
+	condLoop := file.Main.Body[1].(*ast.ForStmt)
+	if condLoop.Init != nil || condLoop.Cond == nil || condLoop.Post != nil {
+		t.Fatalf("unexpected conditional for: %#v", condLoop)
+	}
+
+	infLoop := file.Main.Body[2].(*ast.ForStmt)
+	if infLoop.Init != nil || infLoop.Cond != nil || infLoop.Post != nil {
+		t.Fatalf("unexpected infinite for: %#v", infLoop)
+	}
+
+	callLoop := file.Main.Body[3].(*ast.ForStmt)
+	if _, ok := callLoop.Init.(*ast.CallStmt); !ok {
+		t.Fatalf("expected CallStmt init, got %#v", callLoop.Init)
+	}
+	if _, ok := callLoop.Cond.(*ast.CallExpr); !ok {
+		t.Fatalf("expected CallExpr cond, got %#v", callLoop.Cond)
+	}
+	if _, ok := callLoop.Post.(*ast.CallStmt); !ok {
+		t.Fatalf("expected CallStmt post, got %#v", callLoop.Post)
+	}
+}
+
+func TestFunctionsReturnsAndCalls(t *testing.T) {
+	src := `package main
+
+func somar(a, b int, escala float64) float64 {
+	return float64_id(escala) + 0.0
+}
+
+func main() {
+	logar("inicio")
+	r := somar(1, 2, 3.5)
+	_ = r
+	if true {
+		return
+	}
+}
+
+func logar(msg string) {
+	return
+}
+`
+	file, ds := parser.Parse("test.go", src)
+	if file == nil || len(ds) != 0 {
+		t.Fatalf("Parse: %v", ds)
+	}
+	if len(file.Funcs) != 3 || file.Main != file.Funcs[1] {
+		t.Fatalf("unexpected Funcs: len=%d main=%#v", len(file.Funcs), file.Main)
+	}
+	somar := file.Funcs[0]
+	if len(somar.Params) != 3 || somar.Params[0].Name.Name != "a" || somar.Params[0].Type.Name != "int" ||
+		somar.Params[1].Name.Name != "b" || somar.Params[1].Type.Name != "int" ||
+		somar.Params[2].Name.Name != "escala" || somar.Params[2].Type.Name != "float64" ||
+		somar.ReturnType == nil || somar.ReturnType.Name != "float64" {
+		t.Fatalf("unexpected signature for somar: %#v", somar)
+	}
+	if ret := somar.Body[0].(*ast.ReturnStmt); ret.Value == nil {
+		t.Fatalf("expected non-nil return value: %#v", ret)
+	}
+	if callStmt, ok := file.Main.Body[0].(*ast.CallStmt); !ok || callStmt.Call.Callee.Name != "logar" || len(callStmt.Call.Args) != 1 {
+		t.Fatalf("unexpected CallStmt: %#v", file.Main.Body[0])
+	}
+	if logar := file.Funcs[2]; logar.ReturnType != nil || logar.Body[0].(*ast.ReturnStmt).Value != nil {
+		t.Fatalf("unexpected void function AST: %#v", logar)
 	}
 }
 

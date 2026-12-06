@@ -25,13 +25,21 @@ type File struct {
 	At      diagnostics.Position
 	Package *Ident
 	Import  *StringLit // nil quando não há importação
+	Funcs   []*FuncDecl
 	Main    *FuncDecl
 }
 
-type FuncDecl struct {
-	At   diagnostics.Position
+type Param struct {
 	Name *Ident
-	Body []Stmt
+	Type *Ident
+}
+
+type FuncDecl struct {
+	At         diagnostics.Position
+	Name       *Ident
+	Params     []Param
+	ReturnType *Ident
+	Body       []Stmt
 }
 
 type ShortDecl struct {
@@ -69,6 +77,46 @@ type IncDecStmt struct {
 type PrintlnStmt struct {
 	At   diagnostics.Position
 	Args []Expr
+}
+
+type BlockStmt struct {
+	At    diagnostics.Position
+	Stmts []Stmt
+}
+
+type IfStmt struct {
+	At   diagnostics.Position
+	Cond Expr
+	Then *BlockStmt
+	Else Stmt
+}
+
+type ForStmt struct {
+	At   diagnostics.Position
+	Init Stmt
+	Cond Expr
+	Post Stmt
+	Body *BlockStmt
+}
+
+type BranchStmt struct {
+	At   diagnostics.Position
+	Kind token.TokenType
+}
+
+type ReturnStmt struct {
+	At    diagnostics.Position
+	Value Expr
+}
+
+type CallExpr struct {
+	Callee *Ident
+	LParen diagnostics.Position
+	Args   []Expr
+}
+
+type CallStmt struct {
+	Call *CallExpr
 }
 
 type Ident struct {
@@ -121,6 +169,13 @@ func (n *ConstDecl) Pos() diagnostics.Position   { return n.At }
 func (n *AssignStmt) Pos() diagnostics.Position  { return n.Names[0].Pos() }
 func (n *IncDecStmt) Pos() diagnostics.Position  { return n.Name.Pos() }
 func (n *PrintlnStmt) Pos() diagnostics.Position { return n.At }
+func (n *BlockStmt) Pos() diagnostics.Position   { return n.At }
+func (n *IfStmt) Pos() diagnostics.Position      { return n.At }
+func (n *ForStmt) Pos() diagnostics.Position     { return n.At }
+func (n *BranchStmt) Pos() diagnostics.Position  { return n.At }
+func (n *ReturnStmt) Pos() diagnostics.Position  { return n.At }
+func (n *CallStmt) Pos() diagnostics.Position    { return n.Call.Pos() }
+func (n *CallExpr) Pos() diagnostics.Position    { return n.Callee.Pos() }
 func (n *Ident) Pos() diagnostics.Position       { return n.At }
 func (n *IntLit) Pos() diagnostics.Position      { return n.At }
 func (n *StringLit) Pos() diagnostics.Position   { return n.At }
@@ -136,6 +191,12 @@ func (*ConstDecl) stmt()   {}
 func (*AssignStmt) stmt()  {}
 func (*IncDecStmt) stmt()  {}
 func (*PrintlnStmt) stmt() {}
+func (*BlockStmt) stmt()   {}
+func (*IfStmt) stmt()      {}
+func (*ForStmt) stmt()     {}
+func (*BranchStmt) stmt()  {}
+func (*ReturnStmt) stmt()  {}
+func (*CallStmt) stmt()    {}
 
 func (*Ident) expr()      {}
 func (*IntLit) expr()     {}
@@ -145,3 +206,4 @@ func (*FloatLit) expr()   {}
 func (*BinaryExpr) expr() {}
 func (*UnaryExpr) expr()  {}
 func (*ParenExpr) expr()  {}
+func (*CallExpr) expr()   {}
