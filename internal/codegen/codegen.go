@@ -23,16 +23,50 @@ func Generate(file *ast.File) (string, error) {
 	if len(ds) != 0 {
 		return "", fmt.Errorf("%s", ds[0].String())
 	}
-	e := emitter{
-		scope:     newEmitScope(nil),
-		indent:    1,
+
+	rawFuncs := file.Funcs
+	if len(rawFuncs) == 0 {
+		rawFuncs = []*ast.FuncDecl{file.Main}
+	}
+
+	var funcs []*ast.FuncDecl
+	funcMap := make(map[string]funcInfo)
+	var predeclaredNames []string
+	fnIndex := 0
+	for _, fn := range rawFuncs {
+		if fn.Name.Name == "_" {
+			continue
+		}
+		funcs = append(funcs, fn)
+		luaName := "_main"
+		if fn.Name.Name != "main" {
+			fnIndex++
+			luaName = fmt.Sprintf("_fn_%d_%s", fnIndex, sanitizeIdent(fn.Name.Name))
+		}
+		funcMap[fn.Name.Name] = funcInfo{
+			luaName:    luaName,
+			returnsStr: fn.ReturnType != nil && fn.ReturnType.Name == "string",
+		}
+		predeclaredNames = append(predeclaredNames, luaName)
+	}
+
+	mod := &moduleState{
 		constants: result,
+		funcs:     funcMap,
 	}
-	if err := e.stmts(file.Main.Body); err != nil {
-		return "", err
+
+	predeclare := len(funcs) > 1
+	var renderedFuncs []string
+	for _, fn := range funcs {
+		code, err := emitFunction(mod, fn, funcMap[fn.Name.Name].luaName, predeclare)
+		if err != nil {
+			return "", err
+		}
+		renderedFuncs = append(renderedFuncs, code)
 	}
+
 	var out strings.Builder
-	if e.needsPrintln {
+	if mod.needsPrintln {
 		if result.PrintsFloat {
 			out.WriteString(floatPrintHelper)
 		} else {
@@ -40,19 +74,71 @@ func Generate(file *ast.File) (string, error) {
 		}
 		out.WriteString(printlnHelper)
 	}
-	if e.needsIntDiv {
+	if mod.needsIntDiv {
 		out.WriteString(intDivHelper)
 	}
-	if e.needsStringCompare {
+	if mod.needsStringCompare {
 		out.WriteString(stringCompareHelper)
 	}
-	out.WriteString("local function _main()\n")
-	if e.nextSlot != 0 {
-		out.WriteString("  local _locals = {}\n")
+	if predeclare {
+		fmt.Fprintf(&out, "local %s\n", strings.Join(predeclaredNames, ", "))
 	}
-	out.WriteString(e.body.String())
-	out.WriteString("end\n_main()\n")
+	for _, code := range renderedFuncs {
+		out.WriteString(code)
+	}
+	out.WriteString("_main()\n")
 	return out.String(), nil
+}
+
+func sanitizeIdent(name string) string {
+	var b strings.Builder
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
+}
+
+func emitFunction(mod *moduleState, fn *ast.FuncDecl, luaName string, predeclare bool) (string, error) {
+	e := emitter{
+		mod:    mod,
+		scope:  newEmitScope(nil),
+		indent: 1,
+	}
+
+	var paramNames []string
+	var paramCopies strings.Builder
+	for i, p := range fn.Params {
+		argName := fmt.Sprintf("_arg_%d", i+1)
+		paramNames = append(paramNames, argName)
+		if p.Name.Name != "_" {
+			dest := e.allocate(p.Name.Name, p.Type.Name == "string")
+			fmt.Fprintf(&paramCopies, "  %s = %s\n", dest.text, argName)
+		}
+	}
+
+	if err := e.stmts(fn.Body); err != nil {
+		return "", err
+	}
+
+	var fnOut strings.Builder
+	sig := strings.Join(paramNames, ", ")
+	if predeclare {
+		fmt.Fprintf(&fnOut, "%s = function(%s)\n", luaName, sig)
+	} else {
+		fmt.Fprintf(&fnOut, "local function %s(%s)\n", luaName, sig)
+	}
+	if e.nextSlot != 0 {
+		fnOut.WriteString("  local _locals = {}\n")
+	}
+	fnOut.WriteString(paramCopies.String())
+	fnOut.WriteString(e.body.String())
+	fnOut.WriteString("end\n")
+	return fnOut.String(), nil
 }
 
 // Lua print separa com tabulações. Aqui, como em fmt.Println, todos os
@@ -89,6 +175,20 @@ const stringCompareHelper = `local function _strcmp(a, b)
 end
 `
 
+type funcInfo struct {
+	luaName    string
+	returnsStr bool
+}
+
+type moduleState struct {
+	constants          semantic.Analysis
+	funcs              map[string]funcInfo
+	needsPrintln       bool
+	needsIntDiv        bool
+	needsStringCompare bool
+	nextLabel          int
+}
+
 type binding struct {
 	text string
 	str  bool
@@ -116,14 +216,12 @@ func (s *emitScope) lookup(name string) (binding, bool) {
 }
 
 type emitter struct {
-	scope              *emitScope
-	nextSlot           int
-	indent             int
-	constants          semantic.Analysis
-	body               strings.Builder
-	needsPrintln       bool
-	needsIntDiv        bool
-	needsStringCompare bool
+	mod           *moduleState
+	scope         *emitScope
+	nextSlot      int
+	indent        int
+	continueLabel string
+	body          strings.Builder
 }
 
 func (e *emitter) pad() string {
@@ -141,7 +239,13 @@ func (e *emitter) withBlockScope(fn func() error) error {
 }
 
 func (e *emitter) stmts(list []ast.Stmt) error {
-	for _, stmt := range list {
+	for i, stmt := range list {
+		if ret, ok := stmt.(*ast.ReturnStmt); ok {
+			if err := e.returnStmt(ret, i < len(list)-1); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := e.stmt(stmt); err != nil {
 			return err
 		}
@@ -161,6 +265,22 @@ func (e *emitter) stmt(stmt ast.Stmt) error {
 		fmt.Fprintf(&e.body, "%send\n", e.pad())
 	case *ast.IfStmt:
 		return e.ifStmt(s)
+	case *ast.ForStmt:
+		return e.forStmt(s)
+	case *ast.BranchStmt:
+		if s.Kind == token.BREAK {
+			fmt.Fprintf(&e.body, "%sbreak\n", e.pad())
+		} else {
+			fmt.Fprintf(&e.body, "%sgoto %s\n", e.pad(), e.continueLabel)
+		}
+	case *ast.ReturnStmt:
+		return e.returnStmt(s, false)
+	case *ast.CallStmt:
+		call, err := e.callExpr(s.Call)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(&e.body, "%s%s\n", e.pad(), call.text)
 	case *ast.ShortDecl:
 		if len(s.Names) == 1 {
 			value, err := e.expr(s.Values[0])
@@ -211,7 +331,7 @@ func (e *emitter) stmt(stmt ast.Stmt) error {
 		// inteiros; um destino float produz um resultado float.
 		fmt.Fprintf(&e.body, "%s%s = %s %s 1\n", e.pad(), dest.text, dest.text, op)
 	case *ast.PrintlnStmt:
-		e.needsPrintln = true
+		e.mod.needsPrintln = true
 		var args []string
 		for _, arg := range s.Args {
 			value, err := e.expr(arg)
@@ -223,6 +343,27 @@ func (e *emitter) stmt(stmt ast.Stmt) error {
 		fmt.Fprintf(&e.body, "%s_println(%s)\n", e.pad(), strings.Join(args, ", "))
 	default:
 		return fmt.Errorf("instrução sem suporte: %T", stmt)
+	}
+	return nil
+}
+
+func (e *emitter) returnStmt(s *ast.ReturnStmt, wrapDo bool) error {
+	if s.Value == nil {
+		if wrapDo {
+			fmt.Fprintf(&e.body, "%sdo return end\n", e.pad())
+		} else {
+			fmt.Fprintf(&e.body, "%sreturn\n", e.pad())
+		}
+		return nil
+	}
+	val, err := e.expr(s.Value)
+	if err != nil {
+		return err
+	}
+	if wrapDo {
+		fmt.Fprintf(&e.body, "%sdo return %s end\n", e.pad(), val.text)
+	} else {
+		fmt.Fprintf(&e.body, "%sreturn %s\n", e.pad(), val.text)
 	}
 	return nil
 }
@@ -260,6 +401,124 @@ func (e *emitter) ifStmt(s *ast.IfStmt) error {
 			return fmt.Errorf("ramo else sem suporte: %T", cur.Else)
 		}
 	}
+}
+
+func (e *emitter) forStmt(s *ast.ForStmt) error {
+	prevScope := e.scope
+	e.scope = newEmitScope(prevScope)
+	defer func() { e.scope = prevScope }()
+
+	if s.Init != nil {
+		fmt.Fprintf(&e.body, "%sdo\n", e.pad())
+		e.indent++
+		if err := e.stmt(s.Init); err != nil {
+			return err
+		}
+	}
+
+	condText := "true"
+	if s.Cond != nil {
+		cond, err := e.expr(s.Cond)
+		if err != nil {
+			return err
+		}
+		condText = cond.text
+	}
+
+	fmt.Fprintf(&e.body, "%swhile %s do\n", e.pad(), condText)
+
+	needsContinueLabel := hasLoopContinue(s.Body)
+	wrapBodyDo := needsContinueLabel || s.Post != nil
+
+	prevLabel := e.continueLabel
+	var label string
+	if needsContinueLabel {
+		e.mod.nextLabel++
+		label = fmt.Sprintf("__continue_%d", e.mod.nextLabel)
+		e.continueLabel = label
+	}
+
+	if wrapBodyDo {
+		e.indent++
+		fmt.Fprintf(&e.body, "%sdo\n", e.pad())
+		err := e.withBlockScope(func() error {
+			return e.stmts(s.Body.Stmts)
+		})
+		fmt.Fprintf(&e.body, "%send\n", e.pad())
+		e.indent--
+		if err != nil {
+			e.continueLabel = prevLabel
+			return err
+		}
+	} else {
+		if err := e.withBlockScope(func() error {
+			return e.stmts(s.Body.Stmts)
+		}); err != nil {
+			e.continueLabel = prevLabel
+			return err
+		}
+	}
+
+	e.continueLabel = prevLabel
+
+	e.indent++
+	if needsContinueLabel {
+		fmt.Fprintf(&e.body, "%s::%s::\n", e.pad(), label)
+	}
+	if s.Post != nil {
+		if err := e.stmt(s.Post); err != nil {
+			return err
+		}
+	}
+	e.indent--
+
+	fmt.Fprintf(&e.body, "%send\n", e.pad())
+
+	if s.Init != nil {
+		e.indent--
+		fmt.Fprintf(&e.body, "%send\n", e.pad())
+	}
+	return nil
+}
+
+func hasLoopContinue(stmt ast.Stmt) bool {
+	switch s := stmt.(type) {
+	case *ast.BranchStmt:
+		return s.Kind == token.CONTINUE
+	case *ast.BlockStmt:
+		for _, inner := range s.Stmts {
+			if hasLoopContinue(inner) {
+				return true
+			}
+		}
+		return false
+	case *ast.IfStmt:
+		if hasLoopContinue(s.Then) {
+			return true
+		}
+		return s.Else != nil && hasLoopContinue(s.Else)
+	default:
+		return false
+	}
+}
+
+func (e *emitter) callExpr(n *ast.CallExpr) (binding, error) {
+	fn, ok := e.mod.funcs[n.Callee.Name]
+	if !ok {
+		return binding{}, fmt.Errorf("%s: função Lua desconhecida %q", n.Pos(), n.Callee.Name)
+	}
+	var args []string
+	for _, arg := range n.Args {
+		val, err := e.expr(arg)
+		if err != nil {
+			return binding{}, err
+		}
+		args = append(args, val.text)
+	}
+	return binding{
+		text: fmt.Sprintf("%s(%s)", fn.luaName, strings.Join(args, ", ")),
+		str:  fn.returnsStr,
+	}, nil
 }
 
 func (e *emitter) declare(name string, value binding) {
@@ -317,7 +576,7 @@ func (e *emitter) writeValues(names []*ast.Ident, values []ast.Expr, define bool
 }
 
 func (e *emitter) expr(expr ast.Expr) (binding, error) {
-	if value, ok := e.constants.Integers[expr]; ok {
+	if value, ok := e.mod.constants.Integers[expr]; ok {
 		if value == math.MinInt64 {
 			// O numeral decimal positivo 2^63 seria lido como float
 			// pelo Lua antes de aplicar o sinal unário.
@@ -325,17 +584,17 @@ func (e *emitter) expr(expr ast.Expr) (binding, error) {
 		}
 		return binding{text: strconv.FormatInt(value, 10)}, nil
 	}
-	if value, ok := e.constants.Floats[expr]; ok {
+	if value, ok := e.mod.constants.Floats[expr]; ok {
 		text := strconv.FormatFloat(value, 'g', -1, 64)
 		if !strings.ContainsAny(text, ".eE") {
 			text += ".0"
 		}
 		return binding{text: text}, nil
 	}
-	if value, ok := e.constants.Strings[expr]; ok {
+	if value, ok := e.mod.constants.Strings[expr]; ok {
 		return binding{text: quote(value), str: true}, nil
 	}
-	if value, ok := e.constants.Booleans[expr]; ok {
+	if value, ok := e.mod.constants.Booleans[expr]; ok {
 		return binding{text: strconv.FormatBool(value)}, nil
 	}
 	switch n := expr.(type) {
@@ -348,6 +607,8 @@ func (e *emitter) expr(expr ast.Expr) (binding, error) {
 			return b, nil
 		}
 		return binding{}, fmt.Errorf("%s: sem valor Lua para %q", n.Pos(), n.Name)
+	case *ast.CallExpr:
+		return e.callExpr(n)
 	case *ast.ParenExpr:
 		inner, err := e.expr(n.Inner)
 		inner.text = "(" + inner.text + ")"
@@ -387,13 +648,13 @@ func (e *emitter) expr(expr ast.Expr) (binding, error) {
 		case token.NEQ:
 			op = "~="
 		case token.SLASH, token.PERCENT:
-			if e.constants.IntegerDiv[n] {
-				e.needsIntDiv = true
+			if e.mod.constants.IntegerDiv[n] {
+				e.mod.needsIntDiv = true
 				return binding{text: fmt.Sprintf("_idiv(%s, %s, %t)", left.text, right.text, n.Op == token.PERCENT)}, nil
 			}
 		case token.LT, token.LTE, token.GT, token.GTE:
 			if left.str {
-				e.needsStringCompare = true
+				e.mod.needsStringCompare = true
 				return binding{text: fmt.Sprintf("(_strcmp(%s, %s) %s 0)", left.text, right.text, op)}, nil
 			}
 		}

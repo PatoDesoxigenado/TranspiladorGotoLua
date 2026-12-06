@@ -38,6 +38,13 @@ type parser struct {
 
 func (p *parser) current() token.Token { return p.tokens[p.index] }
 
+func (p *parser) peek() token.Token {
+	if p.index+1 < len(p.tokens) {
+		return p.tokens[p.index+1]
+	}
+	return p.tokens[len(p.tokens)-1]
+}
+
 func (p *parser) take() token.Token {
 	t := p.current()
 	if t.Type != token.EOF {
@@ -97,19 +104,61 @@ func (p *parser) file() *ast.File {
 		f.Import = &ast.StringLit{At: path.Pos, Value: path.Literal}
 		p.expect(token.SEMICOLON)
 	}
-	f.Main = p.main()
-	p.expect(token.SEMICOLON) // o lexer insere ';' também antes de EOF
+	for !p.failed {
+		for p.accept(token.SEMICOLON) {
+		}
+		if len(f.Funcs) > 0 && p.current().Type == token.EOF {
+			break
+		}
+		fn := p.funcDecl()
+		f.Funcs = append(f.Funcs, fn)
+		if fn.Name.Name == "main" && f.Main == nil {
+			f.Main = fn
+		}
+		if p.current().Type != token.EOF {
+			p.expect(token.SEMICOLON)
+		}
+	}
 	p.expect(token.EOF)
 	return f
 }
 
-func (p *parser) main() *ast.FuncDecl {
+func (p *parser) funcDecl() *ast.FuncDecl {
 	start := p.expect(token.FUNC)
-	name := p.expectLiteral(token.IDENT, "main")
-	p.expect(token.LPAREN)
-	p.expect(token.RPAREN)
+	name := ident(p.expect(token.IDENT))
+	params := p.paramList()
+	var ret *ast.Ident
+	if p.current().Type == token.IDENT {
+		ret = ident(p.take())
+	}
 	body := p.block()
-	return &ast.FuncDecl{At: start.Pos, Name: ident(name), Body: body.Stmts}
+	return &ast.FuncDecl{
+		At:         start.Pos,
+		Name:       name,
+		Params:     params,
+		ReturnType: ret,
+		Body:       body.Stmts,
+	}
+}
+
+func (p *parser) paramList() []ast.Param {
+	p.expect(token.LPAREN)
+	var params []ast.Param
+	for !p.failed && p.current().Type != token.RPAREN {
+		names := []*ast.Ident{ident(p.expect(token.IDENT))}
+		for p.accept(token.COMMA) {
+			names = append(names, ident(p.expect(token.IDENT)))
+		}
+		typ := ident(p.expect(token.IDENT))
+		for _, name := range names {
+			params = append(params, ast.Param{Name: name, Type: typ})
+		}
+		if !p.accept(token.COMMA) {
+			break
+		}
+	}
+	p.expect(token.RPAREN)
+	return params
 }
 
 func (p *parser) block() *ast.BlockStmt {
@@ -147,12 +196,73 @@ func (p *parser) ifStmt() *ast.IfStmt {
 	return stmt
 }
 
+func (p *parser) forStmt() *ast.ForStmt {
+	start := p.expect(token.FOR)
+	stmt := &ast.ForStmt{At: start.Pos}
+	if p.current().Type == token.LBRACE {
+		stmt.Body = p.block()
+		return stmt
+	}
+	if p.current().Type != token.SEMICOLON {
+		if p.isInitSimpleStmt() {
+			stmt.Init = p.simpleStmt(true)
+		} else {
+			expr := p.expression(1)
+			if p.current().Type == token.LBRACE {
+				stmt.Cond = expr
+				stmt.Body = p.block()
+				return stmt
+			}
+			call, isCall := expr.(*ast.CallExpr)
+			if !isCall || p.current().Type != token.SEMICOLON || p.current().Synthetic {
+				stmt.Body = p.block()
+				return stmt
+			}
+			stmt.Init = &ast.CallStmt{Call: call}
+		}
+	}
+	p.expect(token.SEMICOLON)
+	if p.current().Type != token.SEMICOLON {
+		stmt.Cond = p.expression(1)
+	}
+	p.expect(token.SEMICOLON)
+	if p.current().Type != token.LBRACE {
+		stmt.Post = p.simpleStmt(false)
+	}
+	stmt.Body = p.block()
+	return stmt
+}
+
+func (p *parser) isInitSimpleStmt() bool {
+	if p.current().Type != token.IDENT {
+		return false
+	}
+	switch p.peek().Type {
+	case token.DEFINE, token.ASSIGN, token.COMMA, token.INC, token.DEC, token.DOT:
+		return true
+	default:
+		return false
+	}
+}
+
 func (p *parser) statement() ast.Stmt {
 	switch p.current().Type {
 	case token.LBRACE:
 		return p.block()
 	case token.IF:
 		return p.ifStmt()
+	case token.FOR:
+		return p.forStmt()
+	case token.BREAK, token.CONTINUE:
+		tok := p.take()
+		return &ast.BranchStmt{At: tok.Pos, Kind: tok.Type}
+	case token.RETURN:
+		start := p.take()
+		var val ast.Expr
+		if p.current().Type != token.SEMICOLON && p.current().Type != token.RBRACE && p.current().Type != token.EOF {
+			val = p.expression(1)
+		}
+		return &ast.ReturnStmt{At: start.Pos, Value: val}
 	case token.CONST:
 		start := p.take()
 		d := &ast.ConstDecl{At: start.Pos, Name: ident(p.expect(token.IDENT))}
@@ -175,9 +285,16 @@ func (p *parser) statement() ast.Stmt {
 			d.Value = p.expression(1)
 		}
 		return d
+	default:
+		return p.simpleStmt(true)
 	}
+}
+
+func (p *parser) simpleStmt(allowShortDecl bool) ast.Stmt {
 	name := p.expect(token.IDENT)
 	switch p.current().Type {
+	case token.LPAREN:
+		return &ast.CallStmt{Call: p.finishCall(ident(name))}
 	case token.INC, token.DEC:
 		op := p.take()
 		return &ast.IncDecStmt{Name: ident(name), Op: op.Type, OpPos: op.Pos}
@@ -187,7 +304,7 @@ func (p *parser) statement() ast.Stmt {
 			names = append(names, ident(p.expect(token.IDENT)))
 		}
 		op := p.current()
-		if p.accept(token.DEFINE) {
+		if allowShortDecl && p.accept(token.DEFINE) {
 			return &ast.ShortDecl{Names: names, Define: op.Pos, Values: p.expressionList()}
 		}
 		p.expect(token.ASSIGN)
@@ -200,15 +317,24 @@ func (p *parser) statement() ast.Stmt {
 	p.expect(token.DOT)
 	p.expectLiteral(token.IDENT, "Println")
 	p.expect(token.LPAREN)
-	call := &ast.PrintlnStmt{At: name.Pos}
+	return &ast.PrintlnStmt{At: name.Pos, Args: p.callArgs()}
+}
+
+func (p *parser) finishCall(callee *ast.Ident) *ast.CallExpr {
+	open := p.expect(token.LPAREN)
+	return &ast.CallExpr{Callee: callee, LParen: open.Pos, Args: p.callArgs()}
+}
+
+func (p *parser) callArgs() []ast.Expr {
+	var args []ast.Expr
 	for !p.failed && p.current().Type != token.RPAREN {
-		call.Args = append(call.Args, p.expression(1))
+		args = append(args, p.expression(1))
 		if !p.accept(token.COMMA) {
 			break
 		}
 	}
 	p.expect(token.RPAREN)
-	return call
+	return args
 }
 
 func (p *parser) expressionList() []ast.Expr {
@@ -266,7 +392,11 @@ func (p *parser) primary() ast.Expr {
 	switch t.Type {
 	case token.IDENT:
 		p.take()
-		return ident(t)
+		id := ident(t)
+		if p.current().Type == token.LPAREN {
+			return p.finishCall(id)
+		}
+		return id
 	case token.INT:
 		p.take()
 		return &ast.IntLit{At: t.Pos, Text: t.Literal}

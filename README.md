@@ -25,6 +25,12 @@ lua5.4 programa.lua
 
 - Um arquivo com `package main`, `func main()` sem parâmetros nem retorno e,
   se houver chamada a `fmt.Println`, `import "fmt"`.
+- Funções de pacote além de `main`, com parâmetros tipados (`int`, `float64`,
+  `bool`, `string`, inclusive agrupados como `a, b int`) e retorno vazio ou de
+  um único tipo escalar. Aceitam `return` com ou sem valor, chamadas como
+  instrução ou expressão, uso antes da declaração e recursão direta ou mútua.
+  A análise semântica valida aridade, tipos dos argumentos, tipo do retorno e
+  retorno em todos os caminhos. Retornos múltiplos não são aceitos.
 - Dentro de `main`, variáveis escalares `int`, `string`, `bool` e `float64`:
   `var x T` (valor zero), `var x T = expr` e `var x = expr`. Também são aceitos
   `const nome = expr` e `const nome T = expr`, um nome por declaração `var` ou
@@ -36,6 +42,11 @@ lua5.4 programa.lua
   `!`, `&&` e `||` booleanos, com curto-circuito.
 - Blocos `{ ... }` com escopo léxico próprio (incluindo sombreamento de nomes) e
   condicionais `if`, `else if` e `else` com condições booleanas.
+- Laços `for` clássico (`for init; cond; post { }`), condicional
+  (`for cond { }`) e infinito (`for { }`), com `break` e `continue`. O `init`
+  tem escopo próprio, a condição deve ser `bool` e `continue` sempre executa o
+  `post` antes da próxima iteração. `break` e `continue` fora de um `for` são
+  rejeitados.
 - `fmt.Println` imprime `int`, `string`, `bool` e `float64`, com espaços entre
   argumentos e uma quebra de linha ao final. Para `float64`, a saída usa a
   menor representação decimal que recupera o valor, seguindo a notação do Go
@@ -46,8 +57,8 @@ dígitos (inclusive octal tradicional, como `010`), decimais como `3.14` e `.5`,
 `true`/`false` e strings entre aspas duplas. Os únicos escapes de string
 aceitos são `\n`, `\t`, `\r`, `\"` e `\\`. Não há literais com expoente,
 prefixos como `0x`/`0b`/`0o`, separadores `_`, strings cruas ou literais de
-runa. Laços, `switch`, slices, structs e funções auxiliares ainda não
-são aceitos no modo Lua; `testdata/exemplo.go` é uma entrada para o lexer,
+runa. `switch`, slices, structs, conversões de tipo e retornos múltiplos ainda
+não são aceitos no modo Lua; `testdata/exemplo.go` é uma entrada para o lexer,
 não para a geração de Lua.
 
 ### Runtime e verificação

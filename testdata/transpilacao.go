@@ -85,5 +85,86 @@ func main() {
 		fmt.Println(externa)
 	}
 	fmt.Println(externa)
+	soma := 0
+	for i := 0; i < 10; i++ {
+		if i == 3 {
+			continue
+		}
+		if i == 8 {
+			break
+		}
+		soma = soma + i
+	}
+	fmt.Println(soma)
+	externa = 3
+	for externa > 0 {
+		externa--
+	}
+	for {
+		externa++
+		if externa == 4 {
+			break
+		}
+	}
+	for i := 0; i < 2; i++ {
+		i := "sombra-for"
+		fmt.Println(i)
+	}
+	fmt.Println(externa, fatorial(6), fib(10), par(8), impar(8))
+	fmt.Println(soma2(2, 3), escala(1.5, 3.0), repetir("ab", 3))
+	contar(5)
 	fmt.Println()
+}
+
+func fatorial(n int) int {
+	if n <= 1 {
+		return 1
+	}
+	return n * fatorial(n-1)
+}
+
+func fib(n int) int {
+	if n < 2 {
+		return n
+	}
+	return fib(n-1) + fib(n-2)
+}
+
+func par(n int) bool {
+	if n == 0 {
+		return true
+	}
+	return impar(n - 1)
+}
+
+func impar(n int) bool {
+	if n == 0 {
+		return false
+	}
+	return par(n - 1)
+}
+
+func soma2(a, b int) int {
+	return a + b
+}
+
+func escala(x, k float64) float64 {
+	return x * k
+}
+
+func repetir(texto string, vezes int) string {
+	resultado := ""
+	for i := 0; i < vezes; i++ {
+		resultado = resultado + texto
+	}
+	return resultado
+}
+
+func contar(limite int) {
+	for i := 0; i < limite; i++ {
+		if i == 3 {
+			return
+		}
+		fmt.Println("contar", i)
+	}
 }

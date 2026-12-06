@@ -109,6 +109,15 @@ func TestCheckAgainstGoTypes(t *testing.T) {
 		{name: "unused shadowed variable in inner block", hasImport: true, body: `x := 1; if true { x := 2 }; fmt.Println(x)`, code: semantic.ErrUnusedVariable, marker: "x := 2"},
 		{name: "unused outer variable when inner shadow is used", hasImport: true, body: `x := 1; if true { x := 2; fmt.Println(x) }`, code: semantic.ErrUnusedVariable, marker: "x := 1"},
 		{name: "assign outer const inside block", body: `const c = 1; if true { c = 2 }`, code: semantic.ErrAssignConst, marker: "c = 2"},
+		{name: "for classic conditional and infinite with break and continue", hasImport: true, body: `sum := 0; for i := 0; i < 6; i++ { if i == 1 { continue }; if i == 5 { break }; sum = sum + i }; for sum > 0 { sum-- }; for { break }; fmt.Println(sum)`},
+		{name: "for init scope shadows outer and allows body shadow", hasImport: true, body: `i := "fora"; for i := 0; i < 2; i++ { i := true; fmt.Println(i) }; fmt.Println(i)`},
+		{name: "for init variable invisible after loop", hasImport: true, body: `for idx := 0; idx < 2; idx++ {}; fmt.Println(idx)`, code: semantic.ErrUndefinedName, marker: "idx)"},
+		{name: "for non-bool condition", body: `for 1 {}`, code: semantic.ErrNonBoolCondition, marker: "1"},
+		{name: "for classic non-bool condition", body: `for i := 0; i; i++ {}`, code: semantic.ErrNonBoolCondition, marker: "i;"},
+		{name: "break outside loop", body: `break`, code: semantic.ErrInvalidBranch, marker: "break"},
+		{name: "continue outside loop inside if", body: `if true { continue }`, code: semantic.ErrInvalidBranch, marker: "continue"},
+		{name: "void return in main", body: `if true { return }`},
+		{name: "value return in void main", body: `return 1`, code: semantic.ErrInvalidReturn, marker: "1"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			src := "package main\n"
@@ -188,4 +197,255 @@ func TestUnusedImportAgainstGoTypes(t *testing.T) {
 		ds[0].Severity != diagnostics.SeverityError || ds[0].Pos.Offset != strings.Index(src, `"fmt"`) {
 		t.Fatalf("unexpected diagnostics: %v", ds)
 	}
+}
+
+func TestFunctionsAndRecursionAgainstGoTypes(t *testing.T) {
+	imp := importer.Default()
+	for _, tt := range []struct {
+		name, src, code, marker string
+	}{
+		{
+			name: "forward calls grouped params and mutual recursion",
+			src: `package main
+import "fmt"
+func main() {
+	aviso("ok")
+	fmt.Println(fatorial(5), media(3, 5), par(6), saudar("Ana"))
+}
+func aviso(msg string) {
+	if msg == "" {
+		return
+	}
+	fmt.Println(msg)
+}
+func fatorial(n int) int {
+	if n <= 1 {
+		return 1
+	}
+	return n * fatorial(n-1)
+}
+func media(a, b int) float64 {
+	var soma int = a + b
+	_ = soma
+	return 4
+}
+func par(n int) bool {
+	if n == 0 {
+		return true
+	}
+	return impar(n - 1)
+}
+func impar(n int) bool {
+	if n == 0 {
+		return false
+	}
+	return par(n - 1)
+}
+func saudar(nome string) string {
+	return "ola " + nome
+}
+`,
+		},
+		{
+			name: "blank parameters unused parameter and terminating infinite loop",
+			src: `package main
+func infinito(_ int, _ string, ignorado bool) int {
+	for {
+		for false {
+			break
+		}
+	}
+}
+func main() {
+	_ = infinito(1, "a", true)
+}
+`,
+		},
+		{
+			name:   "main with parameters",
+			src:    "package main\nfunc main(x int) {}",
+			code:   semantic.ErrInvalidMainDecl,
+			marker: "main(",
+		},
+		{
+			name:   "main with return type",
+			src:    "package main\nfunc main() int { return 0 }",
+			code:   semantic.ErrInvalidMainDecl,
+			marker: "main()",
+		},
+		{
+			name:   "duplicate main declaration",
+			src:    "package main\nfunc main() {}\nfunc main() {}",
+			code:   semantic.ErrFuncRedeclaration,
+			marker: "main() {}",
+		},
+		{
+			name:   "duplicate helper function",
+			src:    "package main\nfunc f() {}\nfunc f() {}\nfunc main() {}",
+			code:   semantic.ErrFuncRedeclaration,
+			marker: "f() {}\nfunc main",
+		},
+		{
+			name:   "function colliding with imported fmt",
+			src:    "package main\nimport \"fmt\"\nfunc fmt() {}\nfunc main() { fmt.Println(1) }",
+			code:   semantic.ErrFuncRedeclaration,
+			marker: "fmt() {}",
+		},
+		{
+			name:   "duplicate parameter name",
+			src:    "package main\nfunc soma(a, a int) int { return a }\nfunc main() {}",
+			code:   semantic.ErrVarRedeclaration,
+			marker: "a int)",
+		},
+		{
+			name:   "short redeclaration of parameter in function body",
+			src:    "package main\nfunc f(x int) { x := 2; _ = x }\nfunc main() {}",
+			code:   semantic.ErrShortRedeclaration,
+			marker: "x := 2",
+		},
+		{
+			name:   "var redeclaration of parameter in function body",
+			src:    "package main\nfunc f(x int) { var x int; _ = x }\nfunc main() {}",
+			code:   semantic.ErrVarRedeclaration,
+			marker: "x int;",
+		},
+		{
+			name:   "unknown parameter type",
+			src:    "package main\nfunc f(x Invalido) {}\nfunc main() {}",
+			code:   semantic.ErrInvalidVarType,
+			marker: "Invalido",
+		},
+		{
+			name:   "unknown return type",
+			src:    "package main\nfunc f() Invalido { return 0 }\nfunc main() {}",
+			code:   semantic.ErrInvalidVarType,
+			marker: "Invalido",
+		},
+		{
+			name:   "call undeclared function",
+			src:    "package main\nfunc main() { ausente(1) }",
+			code:   semantic.ErrUndefinedName,
+			marker: "ausente",
+		},
+		{
+			name:   "call local variable as function",
+			src:    "package main\nfunc main() { x := 1; x() }",
+			code:   semantic.ErrNotFunction,
+			marker: "x()",
+		},
+		{
+			name:   "call with too few arguments",
+			src:    "package main\nfunc soma(a, b int) int { return a + b }\nfunc main() { _ = soma(1) }",
+			code:   semantic.ErrCallArity,
+			marker: "soma(1)",
+		},
+		{
+			name:   "call with too many arguments",
+			src:    "package main\nfunc soma(a, b int) int { return a + b }\nfunc main() { _ = soma(1, 2, 3) }",
+			code:   semantic.ErrCallArity,
+			marker: "soma(1, 2, 3)",
+		},
+		{
+			name:   "call with incompatible argument type",
+			src:    "package main\nfunc dobro(x float64) float64 { return x * 2 }\nfunc main() { n := 3; _ = dobro(n) }",
+			code:   semantic.ErrInvalidArgument,
+			marker: "n)",
+		},
+		{
+			name:   "void call used as value",
+			src:    "package main\nfunc nop() {}\nfunc main() { x := nop(); _ = x }",
+			code:   semantic.ErrVoidValue,
+			marker: "nop()",
+		},
+		{
+			name:   "assign to function name",
+			src:    "package main\nfunc nop() {}\nfunc main() { nop = 1 }",
+			code:   semantic.ErrInvalidAssignment,
+			marker: "nop = 1",
+		},
+		{
+			name:   "empty return in value function",
+			src:    "package main\nfunc f() int { return }\nfunc main() {}",
+			code:   semantic.ErrInvalidReturn,
+			marker: "return }",
+		},
+		{
+			name:   "wrong return type",
+			src:    "package main\nfunc f() int { return \"texto\" }\nfunc main() {}",
+			code:   semantic.ErrInvalidReturn,
+			marker: "\"texto\"",
+		},
+		{
+			name:   "missing return at end of function",
+			src:    "package main\nfunc f(ok bool) int { if ok { return 1 } }\nfunc main() {}",
+			code:   semantic.ErrMissingReturn,
+			marker: "f(ok",
+		},
+		{
+			name:   "conditional for is not terminating",
+			src:    "package main\nfunc f() int { for true { return 1 } }\nfunc main() {}",
+			code:   semantic.ErrMissingReturn,
+			marker: "f() int",
+		},
+		{
+			name:   "infinite for with break is not terminating",
+			src:    "package main\nfunc f() int { for { break } }\nfunc main() {}",
+			code:   semantic.ErrMissingReturn,
+			marker: "f() int",
+		},
+		{
+			name:   "unused variable inside helper function",
+			src:    "package main\nfunc f() { sobra := 1 }\nfunc main() {}",
+			code:   semantic.ErrUnusedVariable,
+			marker: "sobra",
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fs := gotoken.NewFileSet()
+			ref, err := goparser.ParseFile(fs, "test.go", tt.src, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg := types.Config{Importer: imp}
+			_, goErr := cfg.Check("main", fs, []*goast.File{ref}, nil)
+			if (goErr != nil) != (tt.code != "") {
+				t.Fatalf("unexpected go/types result (wantErr=%t): %v", tt.code != "", goErr)
+			}
+
+			tree, parseDiags := parser.Parse("test.go", tt.src)
+			if tree == nil || len(parseDiags) != 0 {
+				t.Fatalf("Parse: %v", parseDiags)
+			}
+			ds := semantic.Check(tree)
+			if tt.code == "" {
+				if len(ds) != 0 {
+					t.Fatalf("unexpected diagnostics: %v", ds)
+				}
+				return
+			}
+			if len(ds) != 1 {
+				t.Fatalf("want 1 diagnostic (%s), got %v", tt.code, ds)
+			}
+			offset := strings.LastIndex(tt.src, tt.marker)
+			if offset < 0 {
+				t.Fatalf("marker %q not found", tt.marker)
+			}
+			d := ds[0]
+			if d.Code != tt.code || d.Phase != diagnostics.PhaseSemantic || d.Severity != diagnostics.SeverityError || d.Pos.Offset != offset {
+				t.Fatalf("got %#v; want code=%s offset=%d", d, tt.code, offset)
+			}
+		})
+	}
+
+	t.Run("function name used as value without call rejected in subset", func(t *testing.T) {
+		src := "package main\nfunc f() int { return 1 }\nfunc main() { x := f; _ = x }"
+		tree, parseDiags := parser.Parse("test.go", src)
+		if tree == nil || len(parseDiags) != 0 {
+			t.Fatalf("Parse: %v", parseDiags)
+		}
+		ds := semantic.Check(tree)
+		if len(ds) != 1 || ds[0].Code != semantic.ErrFuncAsValue {
+			t.Fatalf("expected %s, got %v", semantic.ErrFuncAsValue, ds)
+		}
+	})
 }

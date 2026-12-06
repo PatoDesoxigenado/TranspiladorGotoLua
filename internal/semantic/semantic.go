@@ -8,6 +8,7 @@ import (
 
 	"TranspiladorGotoLua/internal/ast"
 	"TranspiladorGotoLua/internal/diagnostics"
+	"TranspiladorGotoLua/internal/token"
 )
 
 const (
@@ -41,6 +42,16 @@ const (
 	ErrAssignmentArity    = "ASSIGNMENT_ARITY"
 	ErrInvalidAssignment  = "INVALID_ASSIGNMENT_TYPE"
 	ErrNonBoolCondition   = "NON_BOOL_CONDITION"
+	ErrInvalidBranch      = "INVALID_BRANCH"
+	ErrFuncRedeclaration  = "FUNC_REDECLARATION"
+	ErrInvalidMainDecl    = "INVALID_MAIN_DECL"
+	ErrNotFunction        = "NOT_FUNCTION"
+	ErrFuncAsValue        = "FUNC_AS_VALUE"
+	ErrCallArity          = "CALL_ARITY"
+	ErrInvalidArgument    = "INVALID_ARGUMENT_TYPE"
+	ErrVoidValue          = "VOID_AS_VALUE"
+	ErrInvalidReturn      = "INVALID_RETURN"
+	ErrMissingReturn      = "MISSING_RETURN"
 )
 
 type valueType string
@@ -53,10 +64,18 @@ const (
 	floatType   valueType = "float64"
 )
 
+type funcSig struct {
+	params     []valueType
+	returnType valueType
+	hasReturn  bool
+}
+
 type symbol struct {
-	decl  *ast.Ident
-	value operand
-	used  bool
+	decl   *ast.Ident
+	value  operand
+	used   bool
+	isFunc bool
+	sig    *funcSig
 }
 
 type scope struct {
@@ -91,6 +110,12 @@ func (s *scope) define(decl *ast.Ident, value operand) *symbol {
 	return sym
 }
 
+func (s *scope) defineFunc(decl *ast.Ident, sig *funcSig) *symbol {
+	sym := &symbol{decl: decl, isFunc: true, sig: sig}
+	s.symbols[decl.Name] = sym
+	return sym
+}
+
 // Check valida uma árvore produzida com sucesso pelo parser.
 func Check(file *ast.File) []diagnostics.Diagnostic {
 	_, ds := Analyze(file)
@@ -110,9 +135,11 @@ type Analysis struct {
 // Analyze valida e converte constantes numéricas para os tipos de destino.
 // Consuma o resultado apenas na ausência de erros.
 func Analyze(file *ast.File) (Analysis, []diagnostics.Diagnostic) {
+	pkgScope := newScope(nil)
 	c := checker{
-		hasFmt: file.Import != nil && file.Import.Value == "fmt",
-		scope:  newScope(nil),
+		hasFmt:   file.Import != nil && file.Import.Value == "fmt",
+		pkgScope: pkgScope,
+		scope:    pkgScope,
 		result: Analysis{
 			Integers:   make(map[ast.Expr]int64),
 			Floats:     make(map[ast.Expr]float64),
@@ -122,7 +149,17 @@ func Analyze(file *ast.File) (Analysis, []diagnostics.Diagnostic) {
 		},
 		collector: diagnostics.NewCollector(),
 	}
-	c.stmts(file.Main.Body)
+
+	funcs := file.Funcs
+	if len(funcs) == 0 && file.Main != nil {
+		funcs = []*ast.FuncDecl{file.Main}
+	}
+
+	sigs := c.registerFunctions(funcs)
+	for i, fn := range funcs {
+		c.checkFunc(fn, sigs[i])
+	}
+
 	// Evita diagnósticos em cascata quando já houve um erro de tipo ou resolução.
 	if !c.collector.HasErrors() {
 		if c.hasFmt && !c.fmtUsed {
@@ -138,16 +175,120 @@ func Analyze(file *ast.File) (Analysis, []diagnostics.Diagnostic) {
 }
 
 type checker struct {
-	hasFmt    bool
-	fmtUsed   bool
-	scope     *scope
-	variables []*symbol
-	result    Analysis
-	collector *diagnostics.Collector
+	hasFmt        bool
+	fmtUsed       bool
+	pkgScope      *scope
+	scope         *scope
+	variables     []*symbol
+	loopDepth     int
+	hasReturnType bool
+	currentReturn valueType
+	result        Analysis
+	collector     *diagnostics.Collector
 }
 
 func (c *checker) error(code string, pos diagnostics.Position, message string) {
 	c.collector.AddError(diagnostics.PhaseSemantic, code, pos, message)
+}
+
+func (c *checker) registerFunctions(funcs []*ast.FuncDecl) []*funcSig {
+	sigs := make([]*funcSig, len(funcs))
+	for i, fn := range funcs {
+		sig := &funcSig{params: make([]valueType, len(fn.Params))}
+		sigs[i] = sig
+		name := fn.Name.Name
+		if name == "main" && (len(fn.Params) > 0 || fn.ReturnType != nil) {
+			c.error(ErrInvalidMainDecl, fn.Name.Pos(), "função main não deve ter parâmetros nem tipo de retorno")
+		}
+		if name == "_" {
+			continue
+		}
+		if c.hasFmt && name == "fmt" {
+			c.error(ErrFuncRedeclaration, fn.Name.Pos(), `nome "fmt" já declarado pela importação`)
+			continue
+		}
+		if _, exists := c.pkgScope.lookupLocal(name); exists {
+			c.error(ErrFuncRedeclaration, fn.Name.Pos(), fmt.Sprintf("função já declarada: %q", name))
+			continue
+		}
+		c.pkgScope.defineFunc(fn.Name, sig)
+	}
+	for i, fn := range funcs {
+		sig := sigs[i]
+		for j, p := range fn.Params {
+			sig.params[j] = c.declaredType(p.Type)
+		}
+		if fn.ReturnType != nil {
+			sig.hasReturn = true
+			sig.returnType = c.declaredType(fn.ReturnType)
+		}
+	}
+	return sigs
+}
+
+func (c *checker) checkFunc(fn *ast.FuncDecl, sig *funcSig) {
+	c.hasReturnType = sig.hasReturn
+	c.currentReturn = sig.returnType
+	c.loopDepth = 0
+	c.withScope(func() {
+		for i, p := range fn.Params {
+			if p.Name.Name == "_" {
+				continue
+			}
+			if _, exists := c.scope.lookupLocal(p.Name.Name); exists {
+				c.error(ErrVarRedeclaration, p.Name.Pos(), fmt.Sprintf("nome já declarado: %q", p.Name.Name))
+				continue
+			}
+			c.scope.define(p.Name, operand{typ: sig.params[i], typed: true})
+		}
+		c.stmts(fn.Body)
+	})
+	if sig.hasReturn && sig.returnType != invalidType && !isTerminatingList(fn.Body) {
+		c.error(ErrMissingReturn, fn.Name.Pos(), fmt.Sprintf("função %q exige instrução de retorno final", fn.Name.Name))
+	}
+}
+
+func isTerminatingList(stmts []ast.Stmt) bool {
+	if len(stmts) == 0 {
+		return false
+	}
+	return isTerminating(stmts[len(stmts)-1])
+}
+
+func isTerminating(stmt ast.Stmt) bool {
+	switch s := stmt.(type) {
+	case *ast.ReturnStmt:
+		return true
+	case *ast.BlockStmt:
+		return isTerminatingList(s.Stmts)
+	case *ast.IfStmt:
+		return s.Else != nil && isTerminating(s.Then) && isTerminating(s.Else)
+	case *ast.ForStmt:
+		return s.Cond == nil && !hasLoopBreak(s.Body)
+	default:
+		return false
+	}
+}
+
+func hasLoopBreak(stmt ast.Stmt) bool {
+	switch s := stmt.(type) {
+	case *ast.BranchStmt:
+		return s.Kind == token.BREAK
+	case *ast.BlockStmt:
+		for _, inner := range s.Stmts {
+			if hasLoopBreak(inner) {
+				return true
+			}
+		}
+		return false
+	case *ast.IfStmt:
+		if hasLoopBreak(s.Then) {
+			return true
+		}
+		return s.Else != nil && hasLoopBreak(s.Else)
+	default:
+		return false
+	}
 }
 
 func (c *checker) withScope(fn func()) {
@@ -169,6 +310,14 @@ func (c *checker) stmt(stmt ast.Stmt) {
 		c.block(s)
 	case *ast.IfStmt:
 		c.ifStmt(s)
+	case *ast.ForStmt:
+		c.forStmt(s)
+	case *ast.BranchStmt:
+		c.branchStmt(s)
+	case *ast.ReturnStmt:
+		c.returnStmt(s)
+	case *ast.CallStmt:
+		c.call(s.Call, false)
 	case *ast.ShortDecl:
 		c.shortDecl(s)
 	case *ast.VarDecl:
@@ -196,6 +345,90 @@ func (c *checker) ifStmt(s *ast.IfStmt) {
 	if s.Else != nil {
 		c.stmt(s.Else)
 	}
+}
+
+func (c *checker) forStmt(s *ast.ForStmt) {
+	c.withScope(func() {
+		if s.Init != nil {
+			c.stmt(s.Init)
+		}
+		if s.Cond != nil {
+			c.checkBoolCondition(s.Cond)
+		}
+		if s.Post != nil {
+			c.stmt(s.Post)
+		}
+		c.loopDepth++
+		c.block(s.Body)
+		c.loopDepth--
+	})
+}
+
+func (c *checker) branchStmt(s *ast.BranchStmt) {
+	if c.loopDepth == 0 {
+		c.error(ErrInvalidBranch, s.Pos(), fmt.Sprintf("%s fora de um laço for", s.Kind))
+	}
+}
+
+func (c *checker) returnStmt(s *ast.ReturnStmt) {
+	if !c.hasReturnType {
+		if s.Value != nil {
+			c.expr(s.Value)
+			c.error(ErrInvalidReturn, s.Value.Pos(), "função sem retorno não pode retornar um valor")
+		}
+		return
+	}
+	if s.Value == nil {
+		c.error(ErrInvalidReturn, s.Pos(), fmt.Sprintf("retorno exige valor de tipo %s", c.currentReturn))
+		return
+	}
+	value := c.expr(s.Value)
+	c.convert(s.Value, value, c.currentReturn, ErrInvalidReturn)
+}
+
+func (c *checker) call(n *ast.CallExpr, asValue bool) operand {
+	argVals := make([]operand, len(n.Args))
+	for i, arg := range n.Args {
+		argVals[i] = c.expr(arg)
+	}
+
+	sym, ok := c.scope.lookup(n.Callee.Name)
+	if !ok {
+		switch {
+		case n.Callee.Name == "_":
+			c.error(ErrUndefinedName, n.Callee.Pos(), "o identificador em branco não pode ser usado como valor")
+		case n.Callee.Name == "fmt" && c.hasFmt:
+			c.error(ErrPackageAsValue, n.Callee.Pos(), "o pacote fmt não pode ser chamado diretamente")
+		default:
+			c.error(ErrUndefinedName, n.Callee.Pos(), fmt.Sprintf("nome não declarado: %q", n.Callee.Name))
+		}
+		return operand{}
+	}
+
+	if !sym.isFunc {
+		if !sym.value.constant {
+			sym.used = true
+		}
+		c.error(ErrNotFunction, n.Callee.Pos(), fmt.Sprintf("%q não é uma função", n.Callee.Name))
+		return operand{}
+	}
+
+	if len(n.Args) != len(sym.sig.params) {
+		c.error(ErrCallArity, n.Pos(), fmt.Sprintf("função %q espera %d argumentos, recebeu %d", n.Callee.Name, len(sym.sig.params), len(n.Args)))
+		return operand{}
+	}
+
+	for i, arg := range n.Args {
+		c.convert(arg, argVals[i], sym.sig.params[i], ErrInvalidArgument)
+	}
+
+	if !sym.sig.hasReturn {
+		if asValue {
+			c.error(ErrVoidValue, n.Pos(), fmt.Sprintf("chamada a %q não produz valor", n.Callee.Name))
+		}
+		return operand{}
+	}
+	return operand{typ: sym.sig.returnType, typed: true}
 }
 
 func (c *checker) checkBoolCondition(cond ast.Expr) {
@@ -350,6 +583,8 @@ func (c *checker) assignment(s *ast.AssignStmt) {
 		dest, ok := c.scope.lookup(name.Name)
 		if !ok {
 			c.error(ErrUndefinedName, name.Pos(), fmt.Sprintf("destino não é uma variável declarada: %q", name.Name))
+		} else if dest.isFunc {
+			c.error(ErrInvalidAssignment, name.Pos(), fmt.Sprintf("não é possível atribuir à função %q", name.Name))
 		} else if dest.value.constant {
 			c.error(ErrAssignConst, name.Pos(), fmt.Sprintf("não é possível atribuir à constante %q", name.Name))
 		} else {
@@ -487,6 +722,10 @@ func (c *checker) expr(e ast.Expr) operand {
 		return operand{typ: floatType, decimal: value, constant: true}
 	case *ast.Ident:
 		if sym, ok := c.scope.lookup(n.Name); ok {
+			if sym.isFunc {
+				c.error(ErrFuncAsValue, n.Pos(), fmt.Sprintf("a função %q deve ser chamada", n.Name))
+				return operand{}
+			}
 			if !sym.value.constant {
 				sym.used = true
 			}
@@ -500,6 +739,8 @@ func (c *checker) expr(e ast.Expr) operand {
 		default:
 			c.error(ErrUndefinedName, n.Pos(), fmt.Sprintf("nome não declarado: %q", n.Name))
 		}
+	case *ast.CallExpr:
+		return c.call(n, true)
 	case *ast.ParenExpr:
 		return c.expr(n.Inner)
 	case *ast.UnaryExpr:
