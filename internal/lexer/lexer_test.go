@@ -79,7 +79,7 @@ func TestKeywordsIdentifiersAndLiterals(t *testing.T) {
 }
 
 func TestOperatorsAndDelimiters(t *testing.T) {
-	src := `= := + - * / % ++ -- == != < <= > >= && || ! ( ) { } [ ] , . : ;`
+	src := `= := + - * / % ++ -- == != < <= > >= && & || ! ( ) { } [ ] , . : ;`
 	want := []expectedToken{
 		{token.ASSIGN, "=", false},
 		{token.DEFINE, ":=", false},
@@ -97,6 +97,7 @@ func TestOperatorsAndDelimiters(t *testing.T) {
 		{token.GT, ">", false},
 		{token.GTE, ">=", false},
 		{token.AND, "&&", false},
+		{token.AMP, "&", false},
 		{token.OR, "||", false},
 		{token.NOT, "!", false},
 		{token.LPAREN, "(", false},
@@ -228,7 +229,6 @@ func TestLexicalErrorsAndRecovery(t *testing.T) {
 		{name: "comentário de bloco não fechado", src: "x := 1 /* sem fim", wantCode: ErrUnterminatedComment},
 		{name: "número malformado com dois pontos", src: "1.2.3", wantCode: ErrMalformedNumber},
 		{name: "número malformado com pontos seguidos", src: "1..2", wantCode: ErrMalformedNumber},
-		{name: "operador & isolado", src: "a & b", wantCode: ErrUnsupportedOperator},
 		{name: "operador | isolado", src: "a | b", wantCode: ErrUnsupportedOperator},
 	}
 
@@ -252,7 +252,7 @@ func TestLexicalErrorsAndRecovery(t *testing.T) {
 	}
 
 	t.Run("recuperação acumulando múltiplos erros", func(t *testing.T) {
-		src := "x := @\ny := \"sem_fim\nz := 1.2.3\nw := a & b"
+		src := "x := @\ny := \"sem_fim\nz := 1.2.3\nw := a | b"
 		collector := diagnostics.NewCollector()
 		lx := New("multi.go", src, collector, nil)
 		tokens, stats := lx.Tokenize()

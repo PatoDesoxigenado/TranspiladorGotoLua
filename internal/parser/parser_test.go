@@ -303,6 +303,34 @@ func logar(msg string) {
 	}
 }
 
+func TestScanStatements(t *testing.T) {
+	file, ds := parser.Parse("test.go", "package main\nimport \"fmt\"\nfunc main() {\nfmt.Scan(&a)\nfmt.Scanln(&a, &b)\nfmt.Scanln()\n}")
+	if file == nil || len(ds) != 0 {
+		t.Fatalf("Parse: %v", ds)
+	}
+	if len(file.Main.Body) != 3 {
+		t.Fatalf("unexpected body len: %d", len(file.Main.Body))
+	}
+	s1 := file.Main.Body[0].(*ast.ScanStmt)
+	s2 := file.Main.Body[1].(*ast.ScanStmt)
+	s3 := file.Main.Body[2].(*ast.ScanStmt)
+	if s1.Line || len(s1.Targets) != 1 || s1.Targets[0].Name != "a" ||
+		!s2.Line || len(s2.Targets) != 2 || s2.Targets[0].Name != "a" || s2.Targets[1].Name != "b" ||
+		!s3.Line || len(s3.Targets) != 0 {
+		t.Fatalf("unexpected scan statements: %#v, %#v, %#v", s1, s2, s3)
+	}
+
+	for _, bad := range []string{
+		"package main\nimport \"fmt\"\nfunc main() { fmt.Scan(x) }",
+		"package main\nimport \"fmt\"\nfunc main() { fmt.Scan(&1) }",
+		"package main\nimport \"fmt\"\nfunc main() { x := fmt.Scan(&a) }",
+	} {
+		if f, errDs := parser.Parse("bad.go", bad); f != nil || len(errDs) == 0 {
+			t.Fatalf("expected syntax error for %q, got file=%v diags=%v", bad, f, errDs)
+		}
+	}
+}
+
 func shape(expr ast.Expr) string {
 	switch node := expr.(type) {
 	case *ast.IntLit:

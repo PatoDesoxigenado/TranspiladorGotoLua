@@ -208,6 +208,11 @@ func main() {
 
 func compareGoLua(t *testing.T, src string) {
 	t.Helper()
+	compareGoLuaWithStdin(t, src, "")
+}
+
+func compareGoLuaWithStdin(t *testing.T, src, stdin string) {
+	t.Helper()
 	lua, err := generate(t, src)
 	if err != nil {
 		t.Fatal(err)
@@ -221,7 +226,11 @@ func compareGoLua(t *testing.T, src string) {
 	}
 	run := func(t *testing.T, name string, args ...string) string {
 		t.Helper()
-		out, err := exec.Command(name, args...).CombinedOutput()
+		cmd := exec.Command(name, args...)
+		if stdin != "" {
+			cmd.Stdin = strings.NewReader(stdin)
+		}
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("%s %v: %v\n%s", name, args, err, out)
 		}

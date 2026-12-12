@@ -37,6 +37,7 @@ const (
 	GT       TokenType = ">"
 	GTE      TokenType = ">="
 	AND      TokenType = "&&"
+	AMP      TokenType = "&"
 	OR       TokenType = "||"
 	NOT      TokenType = "!"
 

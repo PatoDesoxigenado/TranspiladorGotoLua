@@ -79,6 +79,12 @@ type PrintlnStmt struct {
 	Args []Expr
 }
 
+type ScanStmt struct {
+	At      diagnostics.Position
+	Line    bool // true para fmt.Scanln, false para fmt.Scan
+	Targets []*Ident
+}
+
 type BlockStmt struct {
 	At    diagnostics.Position
 	Stmts []Stmt
@@ -169,6 +175,7 @@ func (n *ConstDecl) Pos() diagnostics.Position   { return n.At }
 func (n *AssignStmt) Pos() diagnostics.Position  { return n.Names[0].Pos() }
 func (n *IncDecStmt) Pos() diagnostics.Position  { return n.Name.Pos() }
 func (n *PrintlnStmt) Pos() diagnostics.Position { return n.At }
+func (n *ScanStmt) Pos() diagnostics.Position    { return n.At }
 func (n *BlockStmt) Pos() diagnostics.Position   { return n.At }
 func (n *IfStmt) Pos() diagnostics.Position      { return n.At }
 func (n *ForStmt) Pos() diagnostics.Position     { return n.At }
@@ -191,6 +198,7 @@ func (*ConstDecl) stmt()   {}
 func (*AssignStmt) stmt()  {}
 func (*IncDecStmt) stmt()  {}
 func (*PrintlnStmt) stmt() {}
+func (*ScanStmt) stmt()    {}
 func (*BlockStmt) stmt()   {}
 func (*IfStmt) stmt()      {}
 func (*ForStmt) stmt()     {}

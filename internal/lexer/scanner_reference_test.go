@@ -18,6 +18,7 @@ func TestGoScannerReference(t *testing.T) {
 		{"newline", "package p // line comment\nfunc f(x int) bool {\nreturn x+2 >= 3 &&\ntrue || false\n};"},
 		{"block comment", "package p; var x = 1 /* first\nsecond\nlast */ var y = /* inline */ 2;"},
 		{"EOF", "package p; var x = 42"},
+		{"scan address", "package p; import \"fmt\"; func main() { fmt.Scanln(&x) }"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			collector := diagnostics.NewCollector()

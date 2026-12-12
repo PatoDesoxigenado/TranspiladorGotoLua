@@ -129,6 +129,7 @@ type Analysis struct {
 	Strings     map[ast.Expr]string
 	Booleans    map[ast.Expr]bool
 	IntegerDiv  map[*ast.BinaryExpr]bool
+	ScanTypes   map[*ast.Ident]string
 	PrintsFloat bool
 }
 
@@ -146,6 +147,7 @@ func Analyze(file *ast.File) (Analysis, []diagnostics.Diagnostic) {
 			Strings:    make(map[ast.Expr]string),
 			Booleans:   make(map[ast.Expr]bool),
 			IntegerDiv: make(map[*ast.BinaryExpr]bool),
+			ScanTypes:  make(map[*ast.Ident]string),
 		},
 		collector: diagnostics.NewCollector(),
 	}
@@ -330,6 +332,8 @@ func (c *checker) stmt(stmt ast.Stmt) {
 		c.incDec(s)
 	case *ast.PrintlnStmt:
 		c.println(s)
+	case *ast.ScanStmt:
+		c.scan(s)
 	}
 }
 
@@ -619,6 +623,41 @@ func (c *checker) println(s *ast.PrintlnStmt) {
 		if c.assign(arg, value, value.typ) == floatType {
 			c.result.PrintsFloat = true
 		}
+	}
+}
+
+func (c *checker) scan(s *ast.ScanStmt) {
+	scanName := "Scan"
+	if s.Line {
+		scanName = "Scanln"
+	}
+	if _, shadowed := c.scope.lookup("fmt"); shadowed {
+		c.error(ErrNotPackage, s.Pos(), "fmt é uma variável local, não um pacote")
+	} else if !c.hasFmt {
+		c.error(ErrMissingFmtImport, s.Pos(), fmt.Sprintf(`fmt.%s requer import "fmt"`, scanName))
+	} else {
+		c.fmtUsed = true
+	}
+	for _, target := range s.Targets {
+		if target.Name == "_" {
+			c.error(ErrUndefinedName, target.Pos(), "o identificador em branco não pode ser usado como destino de leitura")
+			continue
+		}
+		dest, ok := c.scope.lookup(target.Name)
+		if !ok {
+			c.error(ErrUndefinedName, target.Pos(), fmt.Sprintf("destino não é uma variável declarada: %q", target.Name))
+			continue
+		}
+		if dest.isFunc {
+			c.error(ErrInvalidAssignment, target.Pos(), fmt.Sprintf("não é possível atribuir à função %q", target.Name))
+			continue
+		}
+		if dest.value.constant {
+			c.error(ErrAssignConst, target.Pos(), fmt.Sprintf("não é possível atribuir à constante %q", target.Name))
+			continue
+		}
+		dest.used = true
+		c.result.ScanTypes[target] = string(dest.value.typ)
 	}
 }
 

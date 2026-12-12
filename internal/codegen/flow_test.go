@@ -211,3 +211,48 @@ func TestLuaMatchesGoLoopsAndFunctions(t *testing.T) {
 		compareGoLua(t, functionsProgram)
 	})
 }
+
+func TestGenerateAndRunScan(t *testing.T) {
+	noScanLua, err := generate(t, "package main\nimport \"fmt\"\nfunc main() { fmt.Println(1) }\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(noScanLua, "_scan") {
+		t.Fatalf("não deveria emitir helper _scan sem uso de fmt.Scan/fmt.Scanln:\n%s", noScanLua)
+	}
+
+	scanSrc := `package main
+
+import "fmt"
+
+func main() {
+	var a int
+	var b int
+	var f float64
+	var ok bool
+	var nome string
+	fmt.Scan(&a, &b)
+	fmt.Scanln(&f, &ok)
+	fmt.Scanln(&nome)
+	fmt.Println(a, b, f, ok, nome)
+
+	x, y := 99, 88
+	fmt.Scanln(&x, &y)
+	fmt.Println(x, y)
+
+	var keep int = 7
+	fmt.Scan(&keep)
+	fmt.Println(keep)
+}
+`
+	lua, err := generate(t, scanSrc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(lua, "local function _scan(") {
+		t.Fatalf("esperava helper _scan emitido:\n%s", lua)
+	}
+
+	stdin := "10\n20 3.5 TRUE\nLua\n42\ninvalido\n"
+	compareGoLuaWithStdin(t, scanSrc, stdin)
+}

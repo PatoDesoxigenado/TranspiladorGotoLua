@@ -315,9 +315,36 @@ func (p *parser) simpleStmt(allowShortDecl bool) ast.Stmt {
 		return nil
 	}
 	p.expect(token.DOT)
-	p.expectLiteral(token.IDENT, "Println")
-	p.expect(token.LPAREN)
-	return &ast.PrintlnStmt{At: name.Pos, Args: p.callArgs()}
+	method := p.expect(token.IDENT)
+	if p.failed {
+		return nil
+	}
+	switch method.Literal {
+	case "Println":
+		p.expect(token.LPAREN)
+		return &ast.PrintlnStmt{At: name.Pos, Args: p.callArgs()}
+	case "Scan", "Scanln":
+		p.expect(token.LPAREN)
+		return &ast.ScanStmt{At: name.Pos, Line: method.Literal == "Scanln", Targets: p.scanArgs()}
+	default:
+		p.failed = true
+		p.collector.AddError(diagnostics.PhaseSyntactic, ErrUnexpectedToken, method.Pos,
+			fmt.Sprintf(`esperado "Println", "Scan" ou "Scanln", encontrado %q`, method.Literal))
+		return nil
+	}
+}
+
+func (p *parser) scanArgs() []*ast.Ident {
+	var targets []*ast.Ident
+	for !p.failed && p.current().Type != token.RPAREN {
+		p.expect(token.AMP)
+		targets = append(targets, ident(p.expect(token.IDENT)))
+		if !p.accept(token.COMMA) {
+			break
+		}
+	}
+	p.expect(token.RPAREN)
+	return targets
 }
 
 func (p *parser) finishCall(callee *ast.Ident) *ast.CallExpr {

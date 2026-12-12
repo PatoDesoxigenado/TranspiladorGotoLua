@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -62,7 +63,11 @@ func TestCLIInvalidLua(t *testing.T) {
 
 func TestCLIEndToEnd(t *testing.T) {
 	dir := t.TempDir()
-	cli, luaFile := filepath.Join(dir, "gotolua"), filepath.Join(dir, "program.lua")
+	cliName := "gotolua"
+	if runtime.GOOS == "windows" {
+		cliName += ".exe"
+	}
+	cli, luaFile := filepath.Join(dir, cliName), filepath.Join(dir, "program.lua")
 	source := filepath.Join("..", "..", "testdata", "transpilacao.go")
 	runCommand(t, "go", "build", "-o", cli, ".")
 	want := runCommand(t, "go", "run", source)

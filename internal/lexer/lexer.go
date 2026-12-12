@@ -205,14 +205,7 @@ func (l *Lexer) scanTwoCharOrSingleOperator(pos diagnostics.Position) (token.Tok
 	case '>':
 		return l.matchPair('=', token.GTE, ">=", token.GT, ">", pos), true
 	case '&':
-		if l.peekChar() == '&' {
-			l.readChar()
-			l.readChar()
-			return token.Token{Type: token.AND, Literal: "&&", Pos: pos}, true
-		}
-		l.readChar()
-		l.recordError(ErrUnsupportedOperator, pos, "operador '&' isolado não suportado; use '&&'")
-		return token.Token{Type: token.ILLEGAL, Literal: "&", Pos: pos}, true
+		return l.matchPair('&', token.AND, "&&", token.AMP, "&", pos), true
 	case '|':
 		if l.peekChar() == '|' {
 			l.readChar()

@@ -80,6 +80,9 @@ func Generate(file *ast.File) (string, error) {
 	if mod.needsStringCompare {
 		out.WriteString(stringCompareHelper)
 	}
+	if mod.needsScan {
+		out.WriteString(scanHelper)
+	}
 	if predeclare {
 		fmt.Fprintf(&out, "local %s\n", strings.Join(predeclaredNames, ", "))
 	}
@@ -175,6 +178,85 @@ const stringCompareHelper = `local function _strcmp(a, b)
 end
 `
 
+const scanHelper = `local _scan_buf = nil
+local function _scan_peek()
+  if _scan_buf == nil then
+    _scan_buf = io.read(1) or false
+  end
+  if _scan_buf == false then return nil end
+  return _scan_buf
+end
+local function _scan_getc()
+  local c = _scan_peek()
+  _scan_buf = nil
+  return c
+end
+local function _scan_token(stop_nl)
+  while true do
+    local c = _scan_peek()
+    if not c then return nil end
+    if stop_nl and c == "\n" then return nil end
+    if c == " " or c == "\t" or c == "\r" or c == "\n" or c == "\v" or c == "\f" then
+      _scan_getc()
+    else
+      break
+    end
+  end
+  local parts = {}
+  while true do
+    local c = _scan_peek()
+    if not c or c == " " or c == "\t" or c == "\r" or c == "\n" or c == "\v" or c == "\f" then
+      break
+    end
+    parts[#parts + 1] = _scan_getc()
+  end
+  return table.concat(parts)
+end
+local function _scan_parse(kind, raw)
+  if kind == "int" then
+    if raw:match("^[+-]?%d+$") then return math.tointeger(raw) end
+    return nil
+  elseif kind == "float64" then
+    if raw:match("^[+-]?0[xX]") then return nil end
+    local n = tonumber(raw)
+    if n ~= nil then return n + 0.0 end
+    return nil
+  elseif kind == "bool" then
+    if raw == "1" or raw == "t" or raw == "T" or raw == "true" or raw == "TRUE" or raw == "True" then return true end
+    if raw == "0" or raw == "f" or raw == "F" or raw == "false" or raw == "FALSE" or raw == "False" then return false end
+    return nil
+  end
+  return raw
+end
+local function _scan(stop_nl, kinds, vals)
+  local out = {}
+  for i = 1, #vals do out[i] = vals[i] end
+  for i = 1, #kinds do
+    local raw = _scan_token(stop_nl)
+    if not raw then break end
+    local parsed = _scan_parse(kinds[i], raw)
+    if parsed == nil then break end
+    out[i] = parsed
+  end
+  if stop_nl then
+    while true do
+      local c = _scan_peek()
+      if not c then break end
+      if c == "\n" then
+        _scan_getc()
+        break
+      end
+      if c == " " or c == "\t" or c == "\r" then
+        _scan_getc()
+      else
+        break
+      end
+    end
+  end
+  return out
+end
+`
+
 type funcInfo struct {
 	luaName    string
 	returnsStr bool
@@ -186,6 +268,7 @@ type moduleState struct {
 	needsPrintln       bool
 	needsIntDiv        bool
 	needsStringCompare bool
+	needsScan          bool
 	nextLabel          int
 }
 
@@ -341,6 +424,35 @@ func (e *emitter) stmt(stmt ast.Stmt) error {
 			args = append(args, value.text)
 		}
 		fmt.Fprintf(&e.body, "%s_println(%s)\n", e.pad(), strings.Join(args, ", "))
+	case *ast.ScanStmt:
+		e.mod.needsScan = true
+		if len(s.Targets) == 0 {
+			fmt.Fprintf(&e.body, "%s_scan(%t, {}, {})\n", e.pad(), s.Line)
+			return nil
+		}
+		var kinds, currentVals, dests []string
+		for _, target := range s.Targets {
+			dest, ok := e.scope.lookup(target.Name)
+			if !ok {
+				return fmt.Errorf("%s: sem destino Lua para %q", target.Pos(), target.Name)
+			}
+			typName, ok := e.mod.constants.ScanTypes[target]
+			if !ok {
+				return fmt.Errorf("%s: sem tipo para %q em fmt.Scan", target.Pos(), target.Name)
+			}
+			kinds = append(kinds, quote(typName))
+			currentVals = append(currentVals, dest.text)
+			dests = append(dests, dest.text)
+		}
+		pad := e.pad()
+		innerPad := pad + "  "
+		fmt.Fprintf(&e.body, "%sdo\n", pad)
+		fmt.Fprintf(&e.body, "%slocal _s = _scan(%t, {%s}, {%s})\n",
+			innerPad, s.Line, strings.Join(kinds, ", "), strings.Join(currentVals, ", "))
+		for i, destText := range dests {
+			fmt.Fprintf(&e.body, "%s%s = _s[%d]\n", innerPad, destText, i+1)
+		}
+		fmt.Fprintf(&e.body, "%send\n", pad)
 	default:
 		return fmt.Errorf("instrução sem suporte: %T", stmt)
 	}

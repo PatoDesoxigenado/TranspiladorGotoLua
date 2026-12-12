@@ -1,5 +1,17 @@
 {
   "files": {
+    "DOCUMENTO_FINAL.md": {
+      "summary": [
+        "Documento final da 3ª avaliação com justificativa, tabela de tokens, gramática EBNF e estudo de caso Go -> Lua.",
+        "Destacado no topo de [[README.md]] e sincronizado com o código em [[internal/parser/parser.go]] e [[internal/codegen/codegen.go]]."
+      ]
+    },
+    "DOCUMENTO_FINAL.pdf": {
+      "summary": [
+        "Versão em PDF do documento final gerada a partir de [[DOCUMENTO_FINAL.md]] em Times New Roman 12pt.",
+        "Referenciada no destaque inicial de [[README.md]] para entrega da 3ª avaliação."
+      ]
+    },
     "internal/observability/logger.go": {
       "summary": [
         "Configura logger estruturado baseado em log/slog nos formatos text e json.",
@@ -16,8 +28,8 @@
     "internal/diagnostics/diagnostic.go": {
       "summary": [
         "Define Position, Phase, Severity, Diagnostic e Collector para todo o pipeline.",
-        "Recebe erros e avisos emitidos por [[internal/lexer/lexer.go]] e futuras fases.",
-        "Fornece Position reutilizada diretamente por [[internal/token/token.go]]."
+        "Recebe erros e avisos emitidos por [[internal/lexer/lexer.go]], [[internal/parser/parser.go]] e [[internal/semantic/semantic.go]].",
+        "Fornece Position reutilizada diretamente por [[internal/token/token.go]] e [[internal/ast/ast.go]]."
       ]
     },
     "internal/diagnostics/diagnostic_test.go": {
@@ -29,7 +41,7 @@
       "summary": [
         "Define TokenType, Token, tabela de keywords O(1) e TriggersASI() para Go.",
         "Importa Position de [[internal/diagnostics/diagnostic.go]] sem duplicar tipos.",
-        "Base de saída produzida por [[internal/lexer/lexer.go]] e exibida em [[cmd/gotolua/main.go]]."
+        "Base de saída produzida por [[internal/lexer/lexer.go]] e consumida por [[internal/parser/parser.go]]."
       ]
     },
     "internal/lexer/lexer.go": {
@@ -51,16 +63,53 @@
         "Referenciado na visão geral do repositório em [[README.md]]."
       ]
     },
+    "internal/ast/ast.go": {
+      "summary": [
+        "Define os nós tipados da AST (File, FuncDecl, Stmt, Expr, PrintlnStmt, ScanStmt) com posição de origem.",
+        "Construída por [[internal/parser/parser.go]] e consumida por [[internal/semantic/semantic.go]] e [[internal/codegen/codegen.go]]."
+      ]
+    },
+    "internal/parser/parser.go": {
+      "summary": [
+        "Implementa analisador sintático descendente recursivo com precedence climbing para o subconjunto Go.",
+        "Consome tokens com ASI de [[internal/lexer/lexer.go]] e constrói a AST de [[internal/ast/ast.go]].",
+        "Suporta declarações, blocos, if/else, laços for, funções tipadas, fmt.Println e fmt.Scan/fmt.Scanln."
+      ]
+    },
+    "internal/semantic/semantic.go": {
+      "summary": [
+        "Valida escopos aninhados, funções antecipadas/recursivas, tipos, constantes de 512 bits e comandos de fluxo/E/S.",
+        "Recebe *ast.File de [[internal/ast/ast.go]] e gera Analysis consumida por [[internal/codegen/codegen.go]]."
+      ]
+    },
+    "internal/codegen/codegen.go": {
+      "summary": [
+        "Emite código Lua 5.3/5.4 seguro e indentado a partir de [[internal/ast/ast.go]] e [[internal/semantic/semantic.go]].",
+        "Inclui auxiliares sob demanda (_println, _idiv, _strcmp, _scan) e formatador IEEE 754 ([[internal/codegen/float.go]])."
+      ]
+    },
     "cmd/gotolua/main.go": {
       "summary": [
-        "Ponto de entrada CLI com validação OWASP de arquivo .go, flags -lex, -log-level e -log-format.",
-        "Orquestra [[internal/observability/logger.go]], [[internal/diagnostics/diagnostic.go]] e [[internal/lexer/lexer.go]]."
+        "Ponto de entrada CLI com validação de arquivo .go, flags -lex, -emit-lua, -log-level e -log-format.",
+        "Orquestra [[internal/lexer/lexer.go]], [[internal/parser/parser.go]] e [[internal/codegen/codegen.go]]."
+      ]
+    },
+    "cmd/gotolua/main_test.go": {
+      "summary": [
+        "Testa modos da CLI, erros por fase e execução ponta a ponta Go vs Lua multiplataforma.",
+        "Valida [[cmd/gotolua/main.go]] usando [[testdata/transpilacao.go]]."
       ]
     },
     "testdata/exemplo.go": {
       "summary": [
-        "Programa Go de referência alinhado ao escopo de [[README.md]] (structs, slices, funções e for range).",
-        "Utilizado como fixture de integração em [[internal/lexer/lexer_test.go]] e execuções da CLI."
+        "Programa Go de referência para o lexer alinhado ao escopo planejado de [[README.md]] (structs, slices e for range).",
+        "Utilizado como fixture de integração em [[internal/lexer/lexer_test.go]]."
+      ]
+    },
+    "testdata/transpilacao.go": {
+      "summary": [
+        "Fixture principal de transpilação ponta a ponta cobrindo variáveis, constantes, blocos, laços e funções.",
+        "Consumido por [[cmd/gotolua/main_test.go]] e instruções de uso em [[README.md]]."
       ]
     }
   }

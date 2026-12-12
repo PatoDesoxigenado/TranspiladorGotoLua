@@ -118,6 +118,13 @@ func TestCheckAgainstGoTypes(t *testing.T) {
 		{name: "continue outside loop inside if", body: `if true { continue }`, code: semantic.ErrInvalidBranch, marker: "continue"},
 		{name: "void return in main", body: `if true { return }`},
 		{name: "value return in void main", body: `return 1`, code: semantic.ErrInvalidReturn, marker: "1"},
+		{name: "scan and scanln scalars", hasImport: true, body: `var i int; var f float64; var b bool; var s string; fmt.Scan(&i, &f); fmt.Scanln(&b, &s); fmt.Scanln(); fmt.Println(i, f, b, s)`},
+		{name: "scan counts as variable use", hasImport: true, body: `var i int; fmt.Scanln(&i)`},
+		{name: "scan missing import", body: `var i int; fmt.Scan(&i)`, code: semantic.ErrMissingFmtImport, marker: "fmt.Scan"},
+		{name: "scanln shadowed fmt", hasImport: true, body: `fmt := 1; _ = fmt; var i int; fmt.Scanln(&i)`, code: semantic.ErrNotPackage, marker: "fmt.Scanln"},
+		{name: "scan undefined target", hasImport: true, body: `fmt.Scan(&missing)`, code: semantic.ErrUndefinedName, marker: "missing"},
+		{name: "scan constant target", hasImport: true, body: `const c = 1; fmt.Scan(&c)`, code: semantic.ErrAssignConst, marker: "c)"},
+		{name: "scan blank target", hasImport: true, body: `fmt.Scan(&_)`, code: semantic.ErrUndefinedName, marker: "_)"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			src := "package main\n"
@@ -398,6 +405,12 @@ func main() {
 			src:    "package main\nfunc f() { sobra := 1 }\nfunc main() {}",
 			code:   semantic.ErrUnusedVariable,
 			marker: "sobra",
+		},
+		{
+			name:   "scan target cannot be function",
+			src:    "package main\nimport \"fmt\"\nfunc f() {}\nfunc main() { fmt.Scan(&f) }",
+			code:   semantic.ErrInvalidAssignment,
+			marker: "f)",
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

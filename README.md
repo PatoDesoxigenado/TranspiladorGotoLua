@@ -2,7 +2,9 @@
 
 Projeto da disciplina de **Compiladores (2026.2)** — Transpilador *source-to-source* que traduz um subconjunto bem definido da linguagem **Go** para **Lua**.
 
-> **Status do Projeto:** Pipeline mínimo implementado. As seções de escopo e arquitetura abaixo descrevem funcionalidades planejadas, não necessariamente disponíveis hoje.
+> **Documento Final (3ª Avaliação):** Consulte [`DOCUMENTO_FINAL.md`](./DOCUMENTO_FINAL.md) (versão Markdown) ou [`DOCUMENTO_FINAL.pdf`](./DOCUMENTO_FINAL.pdf) (versão PDF) para a documentação completa do projeto (justificativa, tabela de tokens, gramática EBNF, estudo de caso Go → Lua e instruções de execução).
+>
+> **Status do Projeto:** Pipeline completo implementado para o subconjunto escalar (incluindo entrada padrão `fmt.Scan`/`fmt.Scanln` e saída padrão `fmt.Println`). As seções de escopo planejado mais abaixo detalham extensões futuras (como `switch`, *slices* e `struct`).
 >
 > **Navegação no Repositório:** O arquivo [`project-graph.md`](./project-graph.md) mantém um mapa estrutural do projeto, com grafo Mermaid e links entre arquivos.
 
@@ -31,7 +33,7 @@ lua5.4 programa.lua
   instrução ou expressão, uso antes da declaração e recursão direta ou mútua.
   A análise semântica valida aridade, tipos dos argumentos, tipo do retorno e
   retorno em todos os caminhos. Retornos múltiplos não são aceitos.
-- Dentro de `main`, variáveis escalares `int`, `string`, `bool` e `float64`:
+- Dentro das funções (`main` e funções auxiliares), variáveis escalares `int`, `string`, `bool` e `float64`:
   `var x T` (valor zero), `var x T = expr` e `var x = expr`. Também são aceitos
   `const nome = expr` e `const nome T = expr`, um nome por declaração `var` ou
   `const`. Declarações curtas e atribuições aceitam listas de identificadores e
@@ -51,6 +53,10 @@ lua5.4 programa.lua
   argumentos e uma quebra de linha ao final. Para `float64`, a saída usa a
   menor representação decimal que recupera o valor, seguindo a notação do Go
   (incluindo `NaN`, `+Inf`, `-Inf` e `-0`).
+- `fmt.Scan` e `fmt.Scanln` leem valores da entrada padrão para variáveis
+  escalares `int`, `float64`, `bool` e `string` usando endereçamento `&variavel`
+  (por exemplo, `fmt.Scan(&a, &b)` e `fmt.Scanln(&nome)`), respeitando o
+  tratamento de quebras de linha do Go.
 
 O [lexer](./internal/lexer/README.md) reconhece inteiros escritos apenas com
 dígitos (inclusive octal tradicional, como `010`), decimais como `3.14` e `.5`,
@@ -156,7 +162,7 @@ A escolha desse par de linguagens traz desafios reais e didáticos de compilaç�
 - Função `func main()`: definida normalmente em Lua e invocada automaticamente ao final do arquivo gerado (`main()`).
 
 ### 3.7. Entrada/Saída Mínima (Para Testes Executáveis)
-- O suporte atual a `fmt.Println(...)` usa `io.write` para reproduzir os espaços e a quebra de linha do Go. `fmt.Printf(...)` permanece planejado.
+- O suporte atual inclui `fmt.Println(...)` (via `io.write`, reproduzindo espaços e formatação de ponto flutuante do Go) e `fmt.Scan(...)` / `fmt.Scanln(...)` (via auxiliar `_scan` sobre `io.read(1)`). `fmt.Printf(...)` permanece planejado.
 
 ---
 

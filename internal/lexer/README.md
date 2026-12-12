@@ -34,7 +34,7 @@ Em Go, quebras de linha encerram instruções automaticamente quando o último t
 Quando a regra é satisfeita, o lexer emite um token `SEMICOLON` (`;`) marcado com `Synthetic: true` — visível na coluna `ASI = auto` da CLI.
 
 ### 2.4. Lookahead e Literais
-- Lookahead de 1 `rune` (`peekChar()`) para distinguir operadores simples e compostos (`=` vs `==`, `:` vs `:=`, `+` vs `++`, `-` vs `--`, `!` vs `!=`, `<` vs `<=`, `>` vs `>=`, `&&`, `||`).
+- Lookahead de 1 `rune` (`peekChar()`) para distinguir operadores simples e compostos (`=` vs `==`, `:` vs `:=`, `+` vs `++`, `-` vs `--`, `!` vs `!=`, `<` vs `<=`, `>` vs `>=`, `&` vs `&&`, `||`).
 - Suporte a inteiros (`42`), decimais (`3.14`, `.5`, `6.0`) e strings com escapes (`\n`, `\t`, `\r`, `\"`, `\\`).
 - Comentários de linha (`// ...`) e de bloco (`/* ... */`), preservando a regra de ASI quando um comentário de bloco contém quebra de linha.
 
@@ -51,7 +51,7 @@ Todos os erros léxicos são registrados no `diagnostics.Collector` com `Phase =
 | `LEX003` | `ErrInvalidEscape` | Escape desconhecido dentro de string (ex.: `\q`) | Registra erro e continua lendo até o `"` de fechamento. |
 | `LEX004` | `ErrUnterminatedComment` | Comentário `/*` sem `*/` antes do `EOF` | Emite `ILLEGAL` e encerra varredura no `EOF`. |
 | `LEX005` | `ErrMalformedNumber` | Literal numérico inválido (ex.: `1.2.3`, `1..2`) | Consome a sequência numérica inválida, emite `ILLEGAL`. |
-| `LEX006` | `ErrUnsupportedOperator` | `&` ou `\|` isolados (fora do escopo bitwise) | Sugere `&&` ou `\|\|`, emite `ILLEGAL` e avança. |
+| `LEX006` | `ErrUnsupportedOperator` | `\|` isolado (fora do escopo bitwise) | Sugere `\|\|`, emite `ILLEGAL` e avança. |
 
 ---
 
